@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}SchemeSetu — Scheme Recommendations{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1 data-i18n="results_title">Personalised Scheme Recommendations</h1>
+  <p data-i18n="results_sub">Ranked by eligibility status and transparent condition match score.</p>
+</div>
+
+<div class="family-bar" id="resultsFamilyBar"></div>
+<div id="profileCompletenessBanner"></div>
+
+<div class="status-summary-strip" id="statusSummaryStrip"></div>
+
+<div class="filter-bar">
+  <div class="form-group">
+    <label for="filterCategory" data-i18n="filter_category">Category</label>
+    <select id="filterCategory">
+      <option value="All">All Categories</option>
+      <option value="Farmer">Farmer</option>
+      <option value="Student">Student</option>
+      <option value="Senior Citizen">Senior Citizen</option>
+      <option value="General Citizen">General Citizen</option>
+    </select>
+  </div>
+
+  <div class="form-group">
+    <label for="filterGovt" data-i18n="filter_govt">Government Level</label>
+    <select id="filterGovt">
+      <option value="All">Central &amp; Karnataka</option>
+      <option value="Central">Central Government</option>
+      <option value="Karnataka">Karnataka Government</option>
+    </select>
+  </div>
+
+  <div class="form-group">
+    <label for="filterStatus" data-i18n="filter_status">Eligibility Status</label>
+    <select id="filterStatus">
+      <option value="All">All Statuses</option>
+      <option value="Likely Eligible">Likely Eligible</option>
+      <option value="Potential Match">Potential Match</option>
+      <option value="Insufficient Information">Insufficient Information</option>
+      <option value="Not Eligible">Not Eligible</option>
+    </select>
+  </div>
+
+  <div class="form-group">
+    <label for="filterSearch" data-i18n="filter_search">Search Schemes</label>
+    <input type="text" id="filterSearch" placeholder="e.g., Kisan, Vidyasiri, Pension..." />
+  </div>
+</div>
+
+<div class="grid-2" id="resultsGrid"></div>
+{% endblock %}

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ scheme.name }} — SchemeSetu{% endblock %}
+
+{% block content %}
+<div id="schemeDetailsRoot" data-scheme-id="{{ scheme.id }}">
+  <script type="application/json" id="schemeJsonPayload">{{ scheme | tojson }}</script>
+
+  <div style="margin-bottom:1rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+    <a href="{{ url_for('main.results_page') }}" class="btn btn-outline btn-sm">← Back to Recommendations</a>
+    <div style="display:flex; gap:0.5rem;">
+      <button type="button" class="btn btn-outline btn-sm" data-bookmark-id="{{ scheme.id }}">☆ Save Scheme</button>
+      <a href="{{ scheme.application_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Official Application Portal ↗</a>
+    </div>
+  </div>
+
+  <div class="card section">
+    <div class="badge-row" style="margin-bottom:0.5rem;">
+      <span class="badge {% if scheme.government_level == 'Central' %}badge-central{% else %}badge-karnataka{% endif %}">
+        {{ scheme.government_level }} Government
+      </span>
+      <span class="badge badge-category">{{ scheme.beneficiary_category }}</span>
+      <span class="badge">Last verified: {{ scheme.last_verified_date }}</span>
+    </div>
+
+    <h1 style="margin:0.25rem 0 0.5rem; font-size:1.65rem;">
+      <span data-lang-en="{{ scheme.name }}" data-lang-kn="{{ scheme.name_kn }}">{{ scheme.name }}</span>
+    </h1>
+    <p style="margin:0; color:var(--text-muted); font-size:1rem;">
+      <span data-lang-en="{{ scheme.description }}" data-lang-kn="{{ scheme.description_kn }}">{{ scheme.description }}</span>
+    </p>
+    {% if scheme.verification_note %}
+    <div class="notice-banner" style="margin-top:1rem; margin-bottom:0;">
+      <span><strong>Verification Note:</strong> {{ scheme.verification_note }}</span>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="family-bar" id="detailsFamilyBar"></div>
+
+  <div class="card section">
+    <h2 style="margin-top:0;">Personalised Eligibility Evaluation</h2>
+    <div id="personalEvaluationBox">
+      <p>Evaluating against active profile...</p>
+    </div>
+  </div>
+
+  <div class="grid-2 section">
+    <div class="card">
+      <h2 style="margin-top:0;">Key Benefits</h2>
+      <ul class="doc-list">
+        {% for b in scheme.benefits %}
+        <li class="condition-item satisfied">
+          <span data-lang-en="{{ b }}" data-lang-kn="{{ scheme.benefits_kn[loop.index0] if scheme.benefits_kn and loop.index0 < scheme.benefits_kn|length else b }}">{{ b }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+
+      <h3 style="margin-top:1.35rem;">Full Eligibility Conditions</h3>
+      <ul class="condition-list">
+        {% for cond in scheme.conditions %}
+        <li class="condition-item">
+          <span data-lang-en="{{ cond.label }}" data-lang-kn="{{ cond.label_kn }}">{{ cond.label }}</span>
+          <span class="badge">{{ "Mandatory" if cond.mandatory else "Optional" }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">Required Documents Checklist</h2>
+      <p style="margin-top:0; font-size:0.86rem; color:var(--text-muted);">
+        Mark documents as available or missing for your active family profile. No files are uploaded.
+      </p>
+      <div id="schemeDocChecklist"></div>
+    </div>
+  </div>
+
+  <div class="card section">
+    <h2 style="margin-top:0;">How to Apply (Official Procedure)</h2>
+    <ol class="step-list">
+      {% for step in scheme.application_steps %}
+      <li>
+        <span data-lang-en="{{ step }}" data-lang-kn="{{ scheme.application_steps_kn[loop.index0] if scheme.application_steps_kn and loop.index0 < scheme.application_steps_kn|length else step }}">{{ step }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+
+    <div style="margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; gap:1rem; justify-content:space-between; align-items:center;">
+      <div style="font-size:0.9rem;">
+        <div><strong>Official Source URL:</strong> <a href="{{ scheme.official_source_url }}" target="_blank" rel="noopener noreferrer">{{ scheme.official_source_url }} ↗</a></div>
+        <div><strong>Official Application Portal:</strong> <a href="{{ scheme.application_url }}" target="_blank" rel="noopener noreferrer">{{ scheme.application_url }} ↗</a></div>
+      </div>
+      <a href="{{ scheme.application_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Proceed to Official Portal ↗</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}SchemeSetu — About{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1 data-i18n="about_title">About SchemeSetu</h1>
+  <p data-i18n="about_sub">Architecture, rule-based transparency, and official data sourcing.</p>
+</div>
+
+<div class="grid-2 section">
+  <div class="card">
+    <h2 style="margin-top:0; color:var(--primary);">Why SchemeSetu Exists</h2>
+    <p>
+      Many citizens miss Central and Karnataka Government benefits because official eligibility rules are scattered across multiple portals and notifications. SchemeSetu bridges this gap by evaluating citizen profiles transparently against structured rules and guiding users straight to verified government portals.
+    </p>
+    <p style="margin-bottom:0;">
+      <strong>Catalog Coverage:</strong> Currently tracks {{ catalog_summary.total_schemes }} verified schemes ({{ catalog_summary.by_government_level.get('Central', 0) }} Central Government, {{ catalog_summary.by_government_level.get('Karnataka', 0) }} Karnataka Government) across Farmer, Student, Senior Citizen, and General Citizen groups.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0; color:var(--primary);">Transparent Rule-Based Matching</h2>
+    <p>SchemeSetu never invents eligibility conditions or relies on opaque scoring. Every scheme returns one of four explicit statuses:</p>
+    <ul class="doc-list">
+      <li class="condition-item satisfied"><span><strong>Likely Eligible:</strong> All known mandatory conditions are satisfied.</span></li>
+      <li class="condition-item unknown"><span><strong>Potential Match:</strong> Core criteria match, but confirmation conditions need verification.</span></li>
+      <li class="condition-item unknown"><span><strong>Insufficient Information:</strong> Key profile details are missing — missing data is never treated as a match.</span></li>
+      <li class="condition-item failed"><span><strong>Not Eligible:</strong> One or more mandatory conditions are not met.</span></li>
+    </ul>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; color:var(--primary);">Privacy, Data Sources &amp; Architecture</h2>
+  <p>
+    <strong>No Sensitive Uploads:</strong> Demo family profiles, bookmarks, and document readiness checklists stay inside your browser's <code>localStorage</code>.
+  </p>
+  <p>
+    <strong>Official Sources Only:</strong> Scheme metadata is maintained in a separate JSON catalog (<code>app/data/schemes.json</code>) sourced from official portals such as <code>pmkisan.gov.in</code>, <code>pmfby.gov.in</code>, <code>scholarships.gov.in</code>, <code>ssp.karnataka.gov.in</code>, <code>sevasindhu.karnataka.gov.in</code>, <code>fruits.karnataka.gov.in</code>, <code>nsap.nic.in</code>, and <code>pmjay.gov.in</code>.
+  </p>
+  <p style="margin-bottom:0;">
+    <strong>Future Database Readiness:</strong> Scheme retrieval is abstracted behind a repository interface in <code>app/services/scheme_service.py</code>, ready for future Supabase PostgreSQL integration without modifying the matching engine or routes.
+  </p>
+</div>
+{% endblock %}

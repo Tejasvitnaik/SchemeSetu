@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}SchemeSetu — Dashboard{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div>
+    <span class="hero-kicker" data-i18n="hero_kicker">Central &amp; Karnataka Government Schemes</span>
+    <h1 data-i18n="hero_title">Discover Government Schemes Matched to Your Family Profile</h1>
+    <p data-i18n="hero_desc">
+      Answer a few questions about your household, occupation, education, or age. SchemeSetu transparently checks eligibility rules, lists required documents, and directs you to official portals.
+    </p>
+    <div class="hero-actions">
+      <a href="{{ url_for('main.results_page') }}" class="btn btn-primary" data-i18n="btn_find_schemes">Find Schemes</a>
+      <a href="{{ url_for('main.profile_page') }}" class="btn btn-secondary" data-i18n="btn_build_profile">My Citizen Profile</a>
+    </div>
+  </div>
+
+  <div class="hero-summary-box">
+    <strong data-i18n="catalog_heading">Verified Scheme Catalog Snapshot</strong>
+    <p style="margin:0.3rem 0 0; font-size:0.82rem; color:var(--text-muted);" data-i18n="catalog_note">
+      Actual counts from SchemeSetu's verified JSON catalog (no inflated statistics).
+    </p>
+    <div class="stat-grid">
+      <div class="stat-box">
+        <span class="stat-value">{{ catalog_summary.total_schemes }}</span>
+        <span class="stat-label" data-i18n="stat_total">Verified Schemes</span>
+      </div>
+      <div class="stat-box">
+        <span class="stat-value">{{ catalog_summary.by_government_level.get('Central', 0) }}</span>
+        <span class="stat-label" data-i18n="stat_central">Central Govt</span>
+      </div>
+      <div class="stat-box">
+        <span class="stat-value">{{ catalog_summary.by_government_level.get('Karnataka', 0) }}</span>
+        <span class="stat-label" data-i18n="stat_karnataka">Karnataka Govt</span>
+      </div>
+      <div class="stat-box">
+        <span class="stat-value">{{ catalog_summary.by_beneficiary_category|length }}</span>
+        <span class="stat-label" data-i18n="stat_categories">Target Groups</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-header">
+    <div>
+      <h2 data-i18n="cat_section_title">Explore by Beneficiary Category</h2>
+      <p class="section-subtitle" data-i18n="cat_section_sub">Choose a citizen category to start a tailored eligibility profile.</p>
+    </div>
+  </div>
+
+  <div class="grid-4">
+    <div class="card card-hover category-card">
+      <div>
+        <div class="category-icon">F</div>
+        <h3 style="margin-top:0.65rem;" data-i18n="cat_farmer">Farmer</h3>
+        <p style="margin-top:0.35rem;" data-i18n="cat_farmer_desc">Income support, crop insurance, credit cards, millet incentives, and irrigation.</p>
+      </div>
+      <a href="{{ url_for('main.profile_page', category='Farmer') }}" class="btn btn-secondary btn-sm" data-i18n="cat_cta">Start Profile →</a>
+    </div>
+
+    <div class="card card-hover category-card">
+      <div>
+        <div class="category-icon">S</div>
+        <h3 style="margin-top:0.65rem;" data-i18n="cat_student">Student</h3>
+        <p style="margin-top:0.35rem;" data-i18n="cat_student_desc">Central and Karnataka post-matric scholarships, hostel aid, and graduate support.</p>
+      </div>
+      <a href="{{ url_for('main.profile_page', category='Student') }}" class="btn btn-secondary btn-sm" data-i18n="cat_cta">Start Profile →</a>
+    </div>
+
+    <div class="card card-hover category-card">
+      <div>
+        <div class="category-icon">Sr</div>
+        <h3 style="margin-top:0.65rem;" data-i18n="cat_senior">Senior Citizen</h3>
+        <p style="margin-top:0.35rem;" data-i18n="cat_senior_desc">Old-age social security pensions and 70+ health insurance cover.</p>
+      </div>
+      <a href="{{ url_for('main.profile_page', category='Senior Citizen') }}" class="btn btn-secondary btn-sm" data-i18n="cat_cta">Start Profile →</a>
+    </div>
+
+    <div class="card card-hover category-card">
+      <div>
+        <div class="category-icon">G</div>
+        <h3 style="margin-top:0.65rem;" data-i18n="cat_general">General Citizen</h3>
+        <p style="margin-top:0.35rem;" data-i18n="cat_general_desc">Household women empowerment grants, disability pensions, and welfare.</p>
+      </div>
+      <a href="{{ url_for('main.profile_page', category='General Citizen') }}" class="btn btn-secondary btn-sm" data-i18n="cat_cta">Start Profile →</a>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-header">
+    <div>
+      <h2 data-i18n="how_title">How SchemeSetu Works</h2>
+    </div>
+  </div>
+  <div class="grid-3">
+    <div class="card">
+      <h3 style="margin-top:0; color:var(--primary);" data-i18n="how_1_title">1. Enter Citizen Details</h3>
+      <p style="margin:0; color:var(--text-muted);" data-i18n="how_1_desc">Create separate profiles for yourself or family members without mixing eligibility criteria.</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0; color:var(--primary);" data-i18n="how_2_title">2. Transparent Rule Matching</h3>
+      <p style="margin:0; color:var(--text-muted);" data-i18n="how_2_desc">Our Python engine checks mandatory and confirmation conditions — never guessing or treating missing data as a match.</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0; color:var(--primary);" data-i18n="how_3_title">3. Prepare &amp; Apply Officially</h3>
+      <p style="margin:0; color:var(--text-muted);" data-i18n="how_3_desc">Review required documents with a readiness checklist and open the official Central or Karnataka portal.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-header">
+    <div>
+      <h2 data-i18n="featured_title">Featured Verified Schemes</h2>
+      <p class="section-subtitle" data-i18n="featured_sub">Representative Central and Karnataka schemes in the catalog.</p>
+    </div>
+    <a href="{{ url_for('main.results_page') }}" class="btn btn-outline btn-sm" data-i18n="btn_find_schemes">Find Schemes</a>
+  </div>
+
+  <div class="grid-2">
+    {% for scheme in featured_schemes %}
+    <article class="card card-hover scheme-card">
+      <div>
+        <div class="badge-row">
+          <span class="badge {% if scheme.government_level == 'Central' %}badge-central{% else %}badge-karnataka{% endif %}">
+            {{ scheme.government_level }} Govt
+          </span>
+          <span class="badge badge-category">{{ scheme.beneficiary_category }}</span>
+        </div>
+        <h3>
+          <span data-lang-en="{{ scheme.name }}" data-lang-kn="{{ scheme.name_kn }}">{{ scheme.name }}</span>
+        </h3>
+        <p class="scheme-tagline">
+          <span data-lang-en="{{ scheme.short_tagline }}" data-lang-kn="{{ scheme.short_tagline_kn }}">{{ scheme.short_tagline }}</span>
+        </p>
+      </div>
+      <div class="scheme-card-actions">
+        <button type="button" class="btn btn-outline btn-sm" data-bookmark-id="{{ scheme.id }}">☆ Save Scheme</button>
+        <a href="{{ url_for('main.scheme_details_page', scheme_id=scheme.id) }}" class="btn btn-primary btn-sm" data-i18n="view_details">View Details</a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,305 @@
+{% extends "base.html" %}
+{% block title %}SchemeSetu — My Citizen Profile{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1 data-i18n="profile_title">Citizen &amp; Family Profile</h1>
+  <p data-i18n="profile_sub">Build separate profiles for family members. Profiles are stored locally in your browser.</p>
+</div>
+
+<div class="family-bar" id="profileFamilyBar"></div>
+
+<div class="card" style="margin-bottom:1.25rem;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap;">
+    <strong style="font-size:0.9rem;" data-i18n="demo_presets_label">Quick Demo Profiles:</strong>
+    <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+      <button type="button" class="btn btn-outline btn-sm" data-demo-preset="farmer">Karnataka Farmer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-demo-preset="student">Post-Matric Student</button>
+      <button type="button" class="btn btn-outline btn-sm" data-demo-preset="senior">Senior Citizen (72)</button>
+      <button type="button" class="btn btn-outline btn-sm" data-demo-preset="incomplete">Incomplete Profile</button>
+    </div>
+  </div>
+</div>
+
+<div class="wizard-progress">
+  <div class="wizard-step-pill active" id="stepPill1">
+    <span class="step-num">1</span>
+    <span data-i18n="step_1_label">Basic &amp; Location</span>
+  </div>
+  <div class="wizard-step-pill" id="stepPill2">
+    <span class="step-num">2</span>
+    <span data-i18n="step_2_label">Economic &amp; Education</span>
+  </div>
+  <div class="wizard-step-pill" id="stepPill3">
+    <span class="step-num">3</span>
+    <span data-i18n="step_3_label">Category Conditions</span>
+  </div>
+</div>
+
+<div class="notice-banner notice-error hidden" id="profileFormAlert"></div>
+
+<form id="citizenProfileForm" class="card" novalidate>
+  <!-- STEP 1 -->
+  <div id="wizardStep1">
+    <div class="form-grid">
+      <div class="form-group">
+        <label for="profile_name">Family Member / Profile Name *</label>
+        <input type="text" id="profile_name" placeholder="e.g., Self, Ramesh, Mother" required />
+        <span class="form-error" id="err-profile_name"></span>
+      </div>
+
+      <div class="form-group">
+        <label for="relation">Relationship</label>
+        <select id="relation">
+          <option value="Self">Self</option>
+          <option value="Spouse">Spouse</option>
+          <option value="Parent">Parent (Mother / Father)</option>
+          <option value="Child">Son / Daughter</option>
+          <option value="Other">Other Family Member</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="beneficiary_category">Beneficiary Category *</label>
+        <select id="beneficiary_category" required>
+          <option value="">-- Select Category --</option>
+          <option value="Farmer">Farmer</option>
+          <option value="Student">Student</option>
+          <option value="Senior Citizen">Senior Citizen</option>
+          <option value="General Citizen">General Citizen</option>
+        </select>
+        <span class="form-error" id="err-beneficiary_category"></span>
+      </div>
+
+      <div class="form-group">
+        <label for="age">Age (Years)</label>
+        <input type="number" id="age" min="0" max="120" placeholder="Leave blank if unknown" />
+        <span class="form-hint">Missing age will trigger "Insufficient Information" for age-restricted schemes.</span>
+        <span class="form-error" id="err-age"></span>
+      </div>
+
+      <div class="form-group">
+        <label for="gender">Gender (where relevant to scheme eligibility)</label>
+        <select id="gender">
+          <option value="">Prefer not to specify / Unknown</option>
+          <option value="Female">Female</option>
+          <option value="Male">Male</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="state">State *</label>
+        <select id="state" required>
+          <option value="">-- Select State --</option>
+          <option value="Karnataka">Karnataka</option>
+          <option value="Other Indian State">Other Indian State / UT</option>
+        </select>
+        <span class="form-error" id="err-state"></span>
+      </div>
+
+      <div class="form-group" id="districtWrap">
+        <label for="district">District (Karnataka)</label>
+        <select id="district">
+          <option value="">-- Select District --</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 2 -->
+  <div id="wizardStep2" class="hidden">
+    <div class="form-grid">
+      <div class="form-group">
+        <label for="annual_income">Annual Family Income (₹)</label>
+        <input type="number" id="annual_income" min="0" step="1000" placeholder="e.g., 120000" />
+        <span class="form-hint">Total household income per year. Leave blank if unknown.</span>
+        <span class="form-error" id="err-annual_income"></span>
+      </div>
+
+      <div class="form-group">
+        <label for="occupation">Occupation</label>
+        <input type="text" id="occupation" placeholder="e.g., Farmer, Student, Weaver, Homemaker" />
+      </div>
+
+      <div class="form-group" id="educationWrap">
+        <label for="education_level">Current / Highest Education Level</label>
+        <select id="education_level">
+          <option value="">Not specified</option>
+          <option value="No Formal Schooling">No Formal Schooling</option>
+          <option value="Class 10 / SSLC">Class 10 / SSLC or below</option>
+          <option value="Class 11-12 / PUC">Class 11-12 / PUC</option>
+          <option value="Diploma / ITI">Diploma / ITI</option>
+          <option value="Undergraduate">Undergraduate (BA/BSc/BCom/etc.)</option>
+          <option value="Postgraduate">Postgraduate (MA/MSc/MCom/etc.)</option>
+          <option value="Professional/Medical/Engineering">Professional (BE/MBBS/Law/etc.)</option>
+          <option value="PhD / Research">PhD / Research</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="is_bpl">Below Poverty Line (BPL) Ration Card Household?</label>
+        <select id="is_bpl">
+          <option value="">Not Sure / Unknown</option>
+          <option value="true">Yes (BPL / Antyodaya Card)</option>
+          <option value="false">No (APL / No BPL Card)</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="social_category">Social Category (only where relevant to scholarship/subsidy rules)</label>
+        <select id="social_category">
+          <option value="">Prefer not to say / Unknown</option>
+          <option value="General">General</option>
+          <option value="OBC / Cat-1 / 2A / 2B / 3A / 3B">OBC / Cat-1 / 2A / 2B / 3A / 3B</option>
+          <option value="SC">Scheduled Caste (SC)</option>
+          <option value="ST">Scheduled Tribe (ST)</option>
+          <option value="Minority">Minority Community</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="has_disability">Person with Certified Disability?</label>
+        <select id="has_disability">
+          <option value="no">No</option>
+          <option value="yes">Yes</option>
+        </select>
+      </div>
+
+      <div class="form-group hidden" id="disabilityPercentWrap">
+        <label for="disability_percentage">Certified Disability Percentage (%)</label>
+        <input type="number" id="disability_percentage" min="1" max="100" placeholder="e.g., 80" />
+        <span class="form-error" id="err-disability_percentage"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 3 (Conditional by Category) -->
+  <div id="wizardStep3" class="hidden">
+    <div id="condFarmer" class="conditional-box hidden">
+      <h3>Farmer-Specific Conditions</h3>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="owns_land">Do you / your family own cultivable agricultural land?</label>
+          <select id="owns_land">
+            <option value="">Unknown / Not Sure</option>
+            <option value="true">Yes (Landholding Farmer)</option>
+            <option value="false">No (Tenant / Landless Labourer)</option>
+          </select>
+        </div>
+
+        <div class="form-group hidden" id="landAcresWrap">
+          <label for="land_acres">Approximate Land Holding (Acres)</label>
+          <input type="number" id="land_acres" min="0" step="0.1" placeholder="e.g., 2.5" />
+        </div>
+
+        <div class="form-group">
+          <label for="grows_notified_crop">Cultivating notified seasonal crops or minor millets?</label>
+          <select id="grows_notified_crop">
+            <option value="">Not Sure / Needs Confirmation</option>
+            <option value="true">Yes</option>
+            <option value="false">No</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div id="condStudent" class="conditional-box hidden">
+      <h3>Student-Specific Conditions</h3>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="above_80_percentile">Scored above 80th percentile in Class 12 Board Exam?</label>
+          <select id="above_80_percentile">
+            <option value="">Not Sure / Not Applicable</option>
+            <option value="true">Yes</option>
+            <option value="false">No</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="has_govt_hostel_seat">Currently allotted a Government Hostel seat?</label>
+          <select id="has_govt_hostel_seat">
+            <option value="">Not Sure / Not Applicable</option>
+            <option value="false">No (Not allotted a govt hostel seat)</option>
+            <option value="true">Yes (Living in govt hostel)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="unemployed_months">If graduated/diploma completed: Months unemployed</label>
+          <input type="number" id="unemployed_months" min="0" max="120" placeholder="Leave blank if still studying" />
+          <span class="form-hint">Used to evaluate Karnataka Yuva Nidhi (requires 6+ months / 180+ days).</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="condSenior" class="conditional-box hidden">
+      <h3>Senior Citizen Conditions</h3>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="receives_govt_pension">Already receiving another government or formal retirement pension?</label>
+          <select id="receives_govt_pension">
+            <option value="">Not Sure / Needs Confirmation</option>
+            <option value="false">No</option>
+            <option value="true">Yes</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="uses_cghs_echs">Covered under CGHS, ECHS, or Ayushman CAPF?</label>
+          <select id="uses_cghs_echs">
+            <option value="">Not Sure</option>
+            <option value="false">No</option>
+            <option value="true">Yes</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div id="condGeneral" class="conditional-box hidden">
+      <h3>General Citizen / Household Conditions</h3>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="is_ration_card_head">Listed as Woman Head of Family on Karnataka Ration Card?</label>
+          <select id="is_ration_card_head">
+            <option value="">Not Sure / Needs Confirmation</option>
+            <option value="true">Yes</option>
+            <option value="false">No</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="conditional-box" style="margin-top:1rem;">
+      <h3>Common Exclusion Confirmations (Optional)</h3>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="is_income_tax_payer">Income Tax Payer / GST Filer in Household?</label>
+          <select id="is_income_tax_payer">
+            <option value="">Not Sure / Needs Confirmation</option>
+            <option value="false">No</option>
+            <option value="true">Yes</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="is_govt_employee">Regular Government Employee?</label>
+          <select id="is_govt_employee">
+            <option value="">Not Sure / Needs Confirmation</option>
+            <option value="false">No</option>
+            <option value="true">Yes</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wizard-footer">
+    <button type="button" class="btn btn-outline hidden" id="prevStepBtn" data-i18n="btn_prev">Previous</button>
+    <div style="margin-left:auto; display:flex; gap:0.65rem;">
+      <button type="button" class="btn btn-primary" id="nextStepBtn" data-i18n="btn_next">Next Step</button>
+      <button type="submit" class="btn btn-primary hidden" id="submitProfileBtn" data-i18n="btn_submit_match">Save &amp; Find Matching Schemes</button>
+    </div>
+  </div>
+</form>
+{% endblock %}

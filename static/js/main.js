@@ -1,0 +1,1174 @@
+/**
+ * SchemeSetu Frontend Controller
+ * Handles bilingual EN/KN toggle, localStorage family profiles, bookmarks,
+ * document checklists, and Flask API integration.
+ */
+(function () {
+  "use strict";
+
+  const STORAGE_KEYS = {
+    LANG: "schemesetu_lang",
+    FAMILY: "schemesetu_family_profiles",
+    BOOKMARKS: "schemesetu_bookmarks",
+    CHECKLISTS: "schemesetu_checklists",
+  };
+
+  const KARNATAKA_DISTRICTS = [
+    "Bagalkot", "Ballari", "Belagavi", "Bengaluru Rural", "Bengaluru Urban",
+    "Bidar", "Chamarajanagar", "Chikkaballapur", "Chikkamagaluru", "Chitradurga",
+    "Dakshina Kannada", "Davanagere", "Dharwad", "Gadag", "Hassan", "Haveri",
+    "Kalaburagi", "Kodagu", "Kolar", "Koppal", "Mandya", "Mysuru", "Raichur",
+    "Ramanagara", "Shivamogga", "Tumakuru", "Udupi", "Uttara Kannada",
+    "Vijayanagara", "Vijayapura", "Yadgir"
+  ];
+
+  const DEMO_PRESETS = {
+    farmer: {
+      profile_name: "Ramesh Gowda (Demo Farmer)",
+      relation: "Self",
+      beneficiary_category: "Farmer",
+      age: 44,
+      gender: "Male",
+      state: "Karnataka",
+      district: "Mandya",
+      annual_income: 120000,
+      occupation: "Small & Marginal Farmer",
+      education_level: "Class 10 / SSLC",
+      social_category: "General",
+      disability_percentage: 0,
+      owns_land: true,
+      land_acres: 2.5,
+      grows_notified_crop: true,
+      is_bpl: true,
+      is_income_tax_payer: false,
+      is_govt_employee: false,
+    },
+    student: {
+      profile_name: "Ananya K (Demo Student)",
+      relation: "Daughter",
+      beneficiary_category: "Student",
+      age: 19,
+      gender: "Female",
+      state: "Karnataka",
+      district: "Dharwad",
+      annual_income: 180000,
+      occupation: "Full-time Student",
+      education_level: "Undergraduate",
+      social_category: "OBC / Cat-1 / 2A / 2B / 3A / 3B",
+      disability_percentage: 0,
+      above_80_percentile: true,
+      has_govt_hostel_seat: false,
+      unemployed_months: null,
+    },
+    senior: {
+      profile_name: "Shivamma (Demo Senior Citizen)",
+      relation: "Mother",
+      beneficiary_category: "Senior Citizen",
+      age: 72,
+      gender: "Female",
+      state: "Karnataka",
+      district: "Mysuru",
+      annual_income: 18000,
+      occupation: "Retired / Unorganized Agricultural Worker",
+      education_level: "No Formal Schooling",
+      social_category: "General",
+      disability_percentage: 0,
+      is_bpl: true,
+      receives_govt_pension: false,
+      uses_cghs_echs: false,
+      is_ration_card_head: true,
+      is_income_tax_payer: false,
+      is_govt_employee: false,
+    },
+    incomplete: {
+      profile_name: "Incomplete Profile (Demo)",
+      relation: "Other",
+      beneficiary_category: "Farmer",
+      age: null,
+      gender: null,
+      state: "Karnataka",
+      district: "Bengaluru Rural",
+      annual_income: null,
+      owns_land: null,
+    },
+  };
+
+  function safeParseJSON(raw, fallback) {
+    try {
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function escapeHtml(text) {
+    if (text === null || text === undefined) return "";
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function getLang() {
+    const saved = localStorage.getItem(STORAGE_KEYS.LANG);
+    return saved === "kn" ? "kn" : "en";
+  }
+
+  function setLang(lang) {
+    localStorage.setItem(STORAGE_KEYS.LANG, lang === "kn" ? "kn" : "en");
+    applyLanguage();
+    document.dispatchEvent(new CustomEvent("schemesetu:langchange", { detail: { lang: getLang() } }));
+  }
+
+  function t(key) {
+    const lang = getLang();
+    const dict = window.SCHEMESETU_I18N || {};
+    return (dict[lang] && dict[lang][key]) || (dict.en && dict.en[key]) || key;
+  }
+
+  function applyLanguage() {
+    const lang = getLang();
+    document.documentElement.lang = lang === "kn" ? "kn" : "en";
+
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const key = el.getAttribute("data-i18n");
+      el.textContent = t(key);
+    });
+
+    document.querySelectorAll("[data-lang-en]").forEach((el) => {
+      const val = lang === "kn" ? el.getAttribute("data-lang-kn") : el.getAttribute("data-lang-en");
+      if (val !== null) el.textContent = val;
+    });
+
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-lang") === lang);
+    });
+  }
+
+  function defaultFamilyState() {
+    const defaultId = "member-self";
+    return {
+      activeId: defaultId,
+      members: {
+        [defaultId]: {
+          id: defaultId,
+          profile_name: "Self (Primary)",
+          relation: "Self",
+          beneficiary_category: null,
+          state: "Karnataka",
+        },
+      },
+    };
+  }
+
+  function getFamilyState() {
+    const state = safeParseJSON(localStorage.getItem(STORAGE_KEYS.FAMILY), null);
+    if (!state || !state.members || !Object.keys(state.members).length) {
+      const initial = defaultFamilyState();
+      localStorage.setItem(STORAGE_KEYS.FAMILY, JSON.stringify(initial));
+      return initial;
+    }
+    if (!state.activeId || !state.members[state.activeId]) {
+      state.activeId = Object.keys(state.members)[0];
+    }
+    return state;
+  }
+
+  function saveFamilyState(state) {
+    localStorage.setItem(STORAGE_KEYS.FAMILY, JSON.stringify(state));
+    updateActiveMemberBadge();
+  }
+
+  function getActiveMember() {
+    const state = getFamilyState();
+    return state.members[state.activeId];
+  }
+
+  function setActiveMember(memberId) {
+    const state = getFamilyState();
+    if (state.members[memberId]) {
+      state.activeId = memberId;
+      saveFamilyState(state);
+      document.dispatchEvent(new CustomEvent("schemesetu:memberchange", { detail: { memberId } }));
+    }
+  }
+
+  function updateActiveMemberBadge() {
+    const badge = document.getElementById("activeMemberName");
+    if (!badge) return;
+    const member = getActiveMember();
+    badge.textContent = member.profile_name || "Self";
+  }
+
+  function getBookmarks() {
+    return safeParseJSON(localStorage.getItem(STORAGE_KEYS.BOOKMARKS), []);
+  }
+
+  function isBookmarked(schemeId) {
+    return getBookmarks().includes(schemeId);
+  }
+
+  function toggleBookmark(schemeId) {
+    const list = getBookmarks();
+    const idx = list.indexOf(schemeId);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+    } else {
+      list.push(schemeId);
+    }
+    localStorage.setItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify(list));
+    syncBookmarkButtons();
+    return idx < 0;
+  }
+
+  function syncBookmarkButtons() {
+    const bookmarks = getBookmarks();
+    document.querySelectorAll("[data-bookmark-id]").forEach((btn) => {
+      const id = btn.getAttribute("data-bookmark-id");
+      const saved = bookmarks.includes(id);
+      btn.classList.toggle("btn-primary", saved);
+      btn.classList.toggle("btn-outline", !saved);
+      btn.textContent = saved ? `★ ${t("bookmark_saved")}` : `☆ ${t("bookmark_save")}`;
+    });
+  }
+
+  function getChecklistStore() {
+    return safeParseJSON(localStorage.getItem(STORAGE_KEYS.CHECKLISTS), {});
+  }
+
+  function getSchemeDocMap(memberId, schemeId) {
+    const store = getChecklistStore();
+    return (store[memberId] && store[memberId][schemeId]) || {};
+  }
+
+  function setSchemeDocChecked(memberId, schemeId, docKey, checked) {
+    const store = getChecklistStore();
+    if (!store[memberId]) store[memberId] = {};
+    if (!store[memberId][schemeId]) store[memberId][schemeId] = {};
+    store[memberId][schemeId][docKey] = Boolean(checked);
+    localStorage.setItem(STORAGE_KEYS.CHECKLISTS, JSON.stringify(store));
+  }
+
+  function statusCssClass(status) {
+    return "status-" + String(status || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  }
+
+  function statusLabel(status) {
+    const lang = getLang();
+    if (lang !== "kn") return status;
+    const map = {
+      "Likely Eligible": "ಅರ್ಹರಾಗುವ ಸಾಧ್ಯತೆ",
+      "Potential Match": "ದೃಢೀಕರಣ ಅಗತ್ಯ",
+      "Insufficient Information": "ಮಾಹಿತಿ ಅಪೂರ್ಣ",
+      "Not Eligible": "ಅರ್ಹರಲ್ಲ",
+    };
+    return map[status] || status;
+  }
+
+  function renderFamilyBar(containerId, onSwitchCallback) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const state = getFamilyState();
+    const members = Object.values(state.members);
+
+    const tabsHtml = members
+      .map((m) => {
+        const active = m.id === state.activeId ? "active" : "";
+        const cat = m.beneficiary_category ? ` (${m.beneficiary_category})` : "";
+        return `<button type="button" class="family-tab ${active}" data-member-id="${escapeHtml(m.id)}">${escapeHtml(m.profile_name)}${escapeHtml(cat)}</button>`;
+      })
+      .join("");
+
+    container.innerHTML = `
+      <div class="family-tabs">
+        <strong style="font-size:0.9rem;" data-i18n="family_profiles_label">${escapeHtml(t("family_profiles_label"))}</strong>
+        ${tabsHtml}
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button type="button" class="btn btn-secondary btn-sm" id="${containerId}-add">${escapeHtml(t("add_family_member"))}</button>
+        ${members.length > 1 ? `<button type="button" class="btn btn-danger-outline btn-sm" id="${containerId}-del">Remove Active</button>` : ""}
+      </div>
+    `;
+
+    container.querySelectorAll("[data-member-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setActiveMember(btn.getAttribute("data-member-id"));
+        renderFamilyBar(containerId, onSwitchCallback);
+        if (onSwitchCallback) onSwitchCallback();
+      });
+    });
+
+    const addBtn = document.getElementById(`${containerId}-add`);
+    if (addBtn) {
+      addBtn.addEventListener("click", () => {
+        const name = window.prompt("Enter family member name (e.g., Mother, Son, Spouse):");
+        if (!name || !name.trim()) return;
+        const newId = "member-" + Date.now();
+        const fresh = getFamilyState();
+        fresh.members[newId] = {
+          id: newId,
+          profile_name: name.trim(),
+          relation: "Family Member",
+          beneficiary_category: null,
+          state: "Karnataka",
+        };
+        fresh.activeId = newId;
+        saveFamilyState(fresh);
+        renderFamilyBar(containerId, onSwitchCallback);
+        if (onSwitchCallback) onSwitchCallback();
+      });
+    }
+
+    const delBtn = document.getElementById(`${containerId}-del`);
+    if (delBtn) {
+      delBtn.addEventListener("click", () => {
+        const cur = getFamilyState();
+        const keys = Object.keys(cur.members);
+        if (keys.length <= 1) return;
+        delete cur.members[cur.activeId];
+        cur.activeId = Object.keys(cur.members)[0];
+        saveFamilyState(cur);
+        renderFamilyBar(containerId, onSwitchCallback);
+        if (onSwitchCallback) onSwitchCallback();
+      });
+    }
+  }
+
+  function renderSchemeCard(resultObj) {
+    const lang = getLang();
+    const s = resultObj.scheme;
+    const name = lang === "kn" && s.name_kn ? s.name_kn : s.name;
+    const tagline = lang === "kn" && s.short_tagline_kn ? s.short_tagline_kn : s.short_tagline;
+    const why = lang === "kn" && resultObj.why_recommended_kn ? resultObj.why_recommended_kn : resultObj.why_recommended;
+    const govClass = s.government_level === "Central" ? "badge-central" : "badge-karnataka";
+    const govLabel = s.government_level === "Central" ? (lang === "kn" ? "ಕೇಂದ್ರ ಸರ್ಕಾರ" : "Central Govt") : (lang === "kn" ? "ಕರ್ನಾಟಕ ಸರ್ಕಾರ" : "Karnataka Govt");
+    const saved = isBookmarked(s.id);
+    const breakdown = resultObj.score_breakdown || {};
+
+    return `
+      <article class="card card-hover scheme-card">
+        <div>
+          <div class="scheme-card-top">
+            <div class="badge-row">
+              <span class="badge ${govClass}">${escapeHtml(govLabel)}</span>
+              <span class="badge badge-category">${escapeHtml(s.beneficiary_category)}</span>
+            </div>
+            <span class="status-badge ${statusCssClass(resultObj.status)}">${escapeHtml(statusLabel(resultObj.status))}</span>
+          </div>
+          <h3>${escapeHtml(name)}</h3>
+          <p class="scheme-tagline">${escapeHtml(tagline)}</p>
+        </div>
+
+        <div class="scheme-why">
+          <strong>${lang === "kn" ? "ಮೌಲ್ಯಮಾಪನ ವಿವರ:" : "Eligibility Summary:"}</strong>
+          <span>${escapeHtml(why)}</span>
+        </div>
+
+        <div class="score-row">
+          <div class="score-bar-track" aria-label="Match score">
+            <div class="score-bar-fill" style="width:${Number(resultObj.match_score || 0)}%;"></div>
+          </div>
+          <span class="score-value">${Number(resultObj.match_score || 0)}% (${breakdown.mandatory_satisfied || 0}/${breakdown.mandatory_total || 0})</span>
+        </div>
+
+        <div class="scheme-card-actions">
+          <button type="button" class="btn ${saved ? "btn-primary" : "btn-outline"} btn-sm" data-bookmark-id="${escapeHtml(s.id)}">
+            ${saved ? `★ ${escapeHtml(t("bookmark_saved"))}` : `☆ ${escapeHtml(t("bookmark_save"))}`}
+          </button>
+          <a class="btn btn-primary btn-sm" href="/schemes/${encodeURIComponent(s.id)}">${escapeHtml(t("view_details"))} →</a>
+        </div>
+      </article>
+    `;
+  }
+
+  /* ===========================================================
+   * PROFILE WIZARD PAGE
+   * =========================================================== */
+  function initProfilePage() {
+    const form = document.getElementById("citizenProfileForm");
+    if (!form) return;
+
+    let currentStep = 1;
+    const totalSteps = 3;
+
+    // Populate Karnataka districts dropdown
+    const districtSelect = document.getElementById("district");
+    if (districtSelect) {
+      KARNATAKA_DISTRICTS.forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = d;
+        opt.textContent = d;
+        districtSelect.appendChild(opt);
+      });
+    }
+
+    // Read optional ?category= from dashboard card links
+    const urlParams = new URLSearchParams(window.location.search);
+    const preCategory = urlParams.get("category");
+    if (preCategory) {
+      const state = getFamilyState();
+      state.members[state.activeId].beneficiary_category = preCategory;
+      saveFamilyState(state);
+    }
+
+    function setFieldVal(id, val) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (val === null || val === undefined) {
+        el.value = "";
+      } else if (typeof val === "boolean") {
+        el.value = val ? "true" : "false";
+      } else {
+        el.value = String(val);
+      }
+    }
+
+    function getFormPayload() {
+      const valOrNull = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return null;
+        const v = el.value.trim();
+        return v === "" ? null : v;
+      };
+      const boolOrNull = (id) => {
+        const v = valOrNull(id);
+        if (v === "true") return true;
+        if (v === "false") return false;
+        return null;
+      };
+      const numOrNull = (id) => {
+        const v = valOrNull(id);
+        return v === null ? null : Number(v);
+      };
+
+      const category = valOrNull("beneficiary_category");
+      const hasDisability = valOrNull("has_disability");
+
+      return {
+        profile_name: valOrNull("profile_name") || "Self",
+        relation: valOrNull("relation") || "Self",
+        beneficiary_category: category,
+        age: numOrNull("age"),
+        gender: valOrNull("gender"),
+        state: valOrNull("state"),
+        district: valOrNull("district"),
+        annual_income: numOrNull("annual_income"),
+        occupation: valOrNull("occupation"),
+        education_level: valOrNull("education_level"),
+        social_category: valOrNull("social_category"),
+        disability_percentage: hasDisability === "yes" ? numOrNull("disability_percentage") : 0,
+        owns_land: boolOrNull("owns_land"),
+        land_acres: numOrNull("land_acres"),
+        grows_notified_crop: boolOrNull("grows_notified_crop"),
+        is_bpl: boolOrNull("is_bpl"),
+        above_80_percentile: boolOrNull("above_80_percentile"),
+        has_govt_hostel_seat: boolOrNull("has_govt_hostel_seat"),
+        unemployed_months: numOrNull("unemployed_months"),
+        receives_govt_pension: boolOrNull("receives_govt_pension"),
+        uses_cghs_echs: boolOrNull("uses_cghs_echs"),
+        is_ration_card_head: boolOrNull("is_ration_card_head"),
+        is_income_tax_payer: boolOrNull("is_income_tax_payer"),
+        is_govt_employee: boolOrNull("is_govt_employee"),
+      };
+    }
+
+    function updateConditionalVisibility() {
+      const category = document.getElementById("beneficiary_category").value;
+      const stateVal = document.getElementById("state").value;
+      const ownsLandVal = document.getElementById("owns_land").value;
+      const hasDisVal = document.getElementById("has_disability").value;
+
+      const districtWrap = document.getElementById("districtWrap");
+      if (districtWrap) {
+        districtWrap.classList.toggle("hidden", stateVal !== "Karnataka");
+      }
+
+      const disPctWrap = document.getElementById("disabilityPercentWrap");
+      if (disPctWrap) {
+        disPctWrap.classList.toggle("hidden", hasDisVal !== "yes");
+      }
+
+      const landAcresWrap = document.getElementById("landAcresWrap");
+      if (landAcresWrap) {
+        landAcresWrap.classList.toggle("hidden", ownsLandVal !== "true");
+      }
+
+      // Show conditional Step 3 panels based on selected beneficiary category
+      document.getElementById("condFarmer").classList.toggle("hidden", category !== "Farmer");
+      document.getElementById("condStudent").classList.toggle("hidden", category !== "Student");
+      document.getElementById("condSenior").classList.toggle("hidden", category !== "Senior Citizen");
+      document.getElementById("condGeneral").classList.toggle("hidden", category !== "General Citizen");
+
+      // Show Education prominently in Step 2 for Students (still optional for others)
+      const eduWrap = document.getElementById("educationWrap");
+      if (eduWrap) {
+        eduWrap.classList.toggle("hidden", category === "Senior Citizen");
+      }
+    }
+
+    function loadMemberIntoForm() {
+      const member = getActiveMember();
+      setFieldVal("profile_name", member.profile_name);
+      setFieldVal("relation", member.relation);
+      setFieldVal("beneficiary_category", member.beneficiary_category);
+      setFieldVal("age", member.age);
+      setFieldVal("gender", member.gender);
+      setFieldVal("state", member.state || "Karnataka");
+      setFieldVal("district", member.district);
+      setFieldVal("annual_income", member.annual_income);
+      setFieldVal("occupation", member.occupation);
+      setFieldVal("education_level", member.education_level);
+      setFieldVal("social_category", member.social_category);
+      setFieldVal("has_disability", member.disability_percentage && member.disability_percentage > 0 ? "yes" : "no");
+      setFieldVal("disability_percentage", member.disability_percentage);
+      setFieldVal("owns_land", member.owns_land);
+      setFieldVal("land_acres", member.land_acres);
+      setFieldVal("grows_notified_crop", member.grows_notified_crop);
+      setFieldVal("is_bpl", member.is_bpl);
+      setFieldVal("above_80_percentile", member.above_80_percentile);
+      setFieldVal("has_govt_hostel_seat", member.has_govt_hostel_seat);
+      setFieldVal("unemployed_months", member.unemployed_months);
+      setFieldVal("receives_govt_pension", member.receives_govt_pension);
+      setFieldVal("uses_cghs_echs", member.uses_cghs_echs);
+      setFieldVal("is_ration_card_head", member.is_ration_card_head);
+      setFieldVal("is_income_tax_payer", member.is_income_tax_payer);
+      setFieldVal("is_govt_employee", member.is_govt_employee);
+      updateConditionalVisibility();
+    }
+
+    function clearErrors() {
+      document.querySelectorAll(".form-error").forEach((el) => (el.textContent = ""));
+      const banner = document.getElementById("profileFormAlert");
+      if (banner) banner.classList.add("hidden");
+    }
+
+    function showError(field, msg) {
+      const errEl = document.getElementById("err-" + field);
+      if (errEl) errEl.textContent = msg;
+    }
+
+    function validateStep(step) {
+      clearErrors();
+      let valid = true;
+      if (step === 1) {
+        const name = document.getElementById("profile_name").value.trim();
+        const cat = document.getElementById("beneficiary_category").value;
+        const ageRaw = document.getElementById("age").value.trim();
+        const stateVal = document.getElementById("state").value;
+        if (!name) {
+          showError("profile_name", "Please enter a profile name.");
+          valid = false;
+        }
+        if (!cat) {
+          showError("beneficiary_category", "Please select a beneficiary category.");
+          valid = false;
+        }
+        if (ageRaw !== "" && (Number(ageRaw) < 0 || Number(ageRaw) > 120)) {
+          showError("age", "Age must be between 0 and 120.");
+          valid = false;
+        }
+        if (!stateVal) {
+          showError("state", "Please select your state.");
+          valid = false;
+        }
+      }
+      if (step === 2) {
+        const incomeRaw = document.getElementById("annual_income").value.trim();
+        if (incomeRaw !== "" && Number(incomeRaw) < 0) {
+          showError("annual_income", "Annual income cannot be negative.");
+          valid = false;
+        }
+        if (document.getElementById("has_disability").value === "yes") {
+          const pct = Number(document.getElementById("disability_percentage").value || -1);
+          if (pct < 1 || pct > 100) {
+            showError("disability_percentage", "Enter disability percentage between 1 and 100.");
+            valid = false;
+          }
+        }
+      }
+      return valid;
+    }
+
+    function renderStep() {
+      for (let i = 1; i <= totalSteps; i++) {
+        document.getElementById(`wizardStep${i}`).classList.toggle("hidden", i !== currentStep);
+        const pill = document.getElementById(`stepPill${i}`);
+        pill.classList.toggle("active", i === currentStep);
+        pill.classList.toggle("completed", i < currentStep);
+      }
+      document.getElementById("prevStepBtn").classList.toggle("hidden", currentStep === 1);
+      document.getElementById("nextStepBtn").classList.toggle("hidden", currentStep === totalSteps);
+      document.getElementById("submitProfileBtn").classList.toggle("hidden", currentStep !== totalSteps);
+      updateConditionalVisibility();
+    }
+
+    ["beneficiary_category", "state", "owns_land", "has_disability"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", updateConditionalVisibility);
+    });
+
+    document.getElementById("nextStepBtn").addEventListener("click", () => {
+      if (validateStep(currentStep) && currentStep < totalSteps) {
+        currentStep += 1;
+        renderStep();
+      }
+    });
+
+    document.getElementById("prevStepBtn").addEventListener("click", () => {
+      if (currentStep > 1) {
+        currentStep -= 1;
+        renderStep();
+      }
+    });
+
+    // Demo preset buttons
+    document.querySelectorAll("[data-demo-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const presetKey = btn.getAttribute("data-demo-preset");
+        const preset = DEMO_PRESETS[presetKey];
+        if (!preset) return;
+        const state = getFamilyState();
+        const activeId = state.activeId;
+        state.members[activeId] = { ...preset, id: activeId };
+        saveFamilyState(state);
+        renderFamilyBar("profileFamilyBar", () => {
+          currentStep = 1;
+          loadMemberIntoForm();
+          renderStep();
+        });
+        loadMemberIntoForm();
+        renderStep();
+      });
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!validateStep(1) || !validateStep(2)) return;
+      const payload = getFormPayload();
+      const alertBox = document.getElementById("profileFormAlert");
+
+      try {
+        const res = await fetch("/api/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile: payload, allow_partial: true }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alertBox.textContent = Object.values(data.errors || { e: data.error }).join(" ");
+          alertBox.classList.remove("hidden");
+          return;
+        }
+
+        const state = getFamilyState();
+        state.members[state.activeId] = {
+          ...data.profile,
+          id: state.activeId,
+        };
+        saveFamilyState(state);
+        window.location.href = "/results";
+      } catch (err) {
+        alertBox.textContent = "Unable to validate profile right now. Please try again.";
+        alertBox.classList.remove("hidden");
+      }
+    });
+
+    renderFamilyBar("profileFamilyBar", () => {
+      currentStep = 1;
+      loadMemberIntoForm();
+      renderStep();
+    });
+    loadMemberIntoForm();
+    renderStep();
+  }
+
+  /* ===========================================================
+   * RESULTS PAGE
+   * =========================================================== */
+  function initResultsPage() {
+    const grid = document.getElementById("resultsGrid");
+    if (!grid) return;
+
+    const categoryFilter = document.getElementById("filterCategory");
+    const govtFilter = document.getElementById("filterGovt");
+    const statusFilter = document.getElementById("filterStatus");
+    const searchInput = document.getElementById("filterSearch");
+    const statusStrip = document.getElementById("statusSummaryStrip");
+    const completenessBanner = document.getElementById("profileCompletenessBanner");
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("category") && categoryFilter) {
+      categoryFilter.value = params.get("category");
+    }
+
+    let lastResponse = null;
+
+    async function runMatch() {
+      const member = getActiveMember();
+      grid.innerHTML = `<div class="card"><p>Evaluating eligibility rules...</p></div>`;
+
+      try {
+        const res = await fetch("/api/match", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile: member,
+            filters: {
+              category: categoryFilter.value,
+              government_level: govtFilter.value,
+              status: statusFilter.value,
+            },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          grid.innerHTML = `<div class="notice-banner notice-error">${escapeHtml(data.error || "Could not evaluate schemes.")}</div>`;
+          return;
+        }
+        lastResponse = data;
+        renderCompleteness(data.completeness, member);
+        renderStatusStrip(data.status_counts || {});
+        renderResultsCards();
+      } catch (err) {
+        grid.innerHTML = `<div class="notice-banner notice-error">Network error while communicating with matching engine.</div>`;
+      }
+    }
+
+    function renderCompleteness(comp, member) {
+      if (!completenessBanner) return;
+      if (!member.beneficiary_category || comp.completeness_percent < 100) {
+        completenessBanner.className = "notice-banner notice-warning";
+        completenessBanner.innerHTML = `
+          <div>
+            <strong>Active Profile: ${escapeHtml(member.profile_name || "Self")} (${comp.completeness_percent}% core fields filled)</strong>
+            <div style="font-size:0.86rem;">Missing fields are never counted as eligible. Complete missing details for accurate scheme discovery.</div>
+          </div>
+          <a href="/profile" class="btn btn-primary btn-sm">Complete Profile</a>
+        `;
+      } else {
+        completenessBanner.className = "notice-banner";
+        completenessBanner.innerHTML = `
+          <div>
+            <strong>Evaluating for: ${escapeHtml(member.profile_name)} (${escapeHtml(member.beneficiary_category)}, ${escapeHtml(member.state || "India")})</strong>
+            <div style="font-size:0.85rem; color:var(--text-muted);">Core profile fields complete. Review confirmation criteria inside each scheme before applying.</div>
+          </div>
+          <a href="/profile" class="btn btn-outline btn-sm">Edit Profile</a>
+        `;
+      }
+    }
+
+    function renderStatusStrip(counts) {
+      if (!statusStrip) return;
+      const statuses = [
+        "Likely Eligible",
+        "Potential Match",
+        "Insufficient Information",
+        "Not Eligible",
+      ];
+      statusStrip.innerHTML = statuses
+        .map((st) => {
+          const active = statusFilter.value === st ? "active" : "";
+          return `
+            <button type="button" class="summary-tile ${active}" data-quick-status="${escapeHtml(st)}">
+              <span class="count">${Number(counts[st] || 0)}</span>
+              <span class="label">${escapeHtml(statusLabel(st))}</span>
+            </button>
+          `;
+        })
+        .join("");
+
+      statusStrip.querySelectorAll("[data-quick-status]").forEach((tile) => {
+        tile.addEventListener("click", () => {
+          const clicked = tile.getAttribute("data-quick-status");
+          statusFilter.value = statusFilter.value === clicked ? "All" : clicked;
+          runMatch();
+        });
+      });
+    }
+
+    function renderResultsCards() {
+      if (!lastResponse) return;
+      const q = (searchInput.value || "").trim().toLowerCase();
+      const filtered = (lastResponse.results || []).filter((item) => {
+        if (!q) return true;
+        const s = item.scheme;
+        return (
+          s.name.toLowerCase().includes(q) ||
+          (s.name_kn && s.name_kn.toLowerCase().includes(q)) ||
+          s.short_tagline.toLowerCase().includes(q)
+        );
+      });
+
+      if (!filtered.length) {
+        grid.innerHTML = `
+          <div class="empty-state" style="grid-column:1 / -1;">
+            <h3>No schemes match your selected filters</h3>
+            <p>Try resetting filters to "All" or updating your citizen profile.</p>
+            <button type="button" class="btn btn-secondary" id="resetFiltersBtn">Reset Filters</button>
+          </div>
+        `;
+        const resetBtn = document.getElementById("resetFiltersBtn");
+        if (resetBtn) {
+          resetBtn.addEventListener("click", () => {
+            categoryFilter.value = "All";
+            govtFilter.value = "All";
+            statusFilter.value = "All";
+            searchInput.value = "";
+            runMatch();
+          });
+        }
+        return;
+      }
+
+      grid.innerHTML = filtered.map(renderSchemeCard).join("");
+      attachBookmarkHandlers(grid);
+    }
+
+    [categoryFilter, govtFilter, statusFilter].forEach((el) => {
+      if (el) el.addEventListener("change", runMatch);
+    });
+    if (searchInput) searchInput.addEventListener("input", renderResultsCards);
+
+    renderFamilyBar("resultsFamilyBar", runMatch);
+    document.addEventListener("schemesetu:langchange", () => {
+      if (lastResponse) {
+        renderStatusStrip(lastResponse.status_counts || {});
+        renderResultsCards();
+      }
+    });
+    runMatch();
+  }
+
+  /* ===========================================================
+   * SCHEME DETAILS PAGE
+   * =========================================================== */
+  function initSchemeDetailsPage() {
+    const root = document.getElementById("schemeDetailsRoot");
+    if (!root) return;
+    const schemeId = root.getAttribute("data-scheme-id");
+    const schemeJsonEl = document.getElementById("schemeJsonPayload");
+    const scheme = schemeJsonEl ? safeParseJSON(schemeJsonEl.textContent, null) : null;
+    if (!scheme) return;
+
+    async function refreshEvaluation() {
+      const member = getActiveMember();
+      const evalBox = document.getElementById("personalEvaluationBox");
+      if (!evalBox) return;
+
+      try {
+        const res = await fetch("/api/match", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile: member, scheme_id: schemeId }),
+        });
+        const data = await res.json();
+        const ev = data.evaluation;
+        if (!ev) return;
+
+        const lang = getLang();
+        const why = lang === "kn" && ev.why_recommended_kn ? ev.why_recommended_kn : ev.why_recommended;
+
+        const renderCond = (c, cssCls, badgeText) => {
+          const lbl = lang === "kn" && c.label_kn ? c.label_kn : c.label;
+          return `
+            <li class="condition-item ${cssCls}">
+              <span>${escapeHtml(lbl)}</span>
+              <span class="badge">${escapeHtml(badgeText)}</span>
+            </li>
+          `;
+        };
+
+        const satisfiedHtml = ev.satisfied_conditions.length
+          ? ev.satisfied_conditions.map((c) => renderCond(c, "satisfied", lang === "kn" ? "ಸರಿಹೊಂದಿದೆ" : "Satisfied")).join("")
+          : `<li class="condition-item unknown"><span>${lang === "kn" ? "ಯಾವುದೇ ನಿಯಮ ದೃಢಪಟ್ಟಿಲ್ಲ" : "No conditions verified yet — update your profile."}</span></li>`;
+
+        const attentionList = [...ev.failed_conditions, ...ev.unknown_conditions];
+        const attentionHtml = attentionList.length
+          ? attentionList
+              .map((c) =>
+                renderCond(
+                  c,
+                  c.outcome === "failed" ? "failed" : "unknown",
+                  c.outcome === "failed"
+                    ? lang === "kn" ? "ಅರ್ಹವಲ್ಲ" : "Not Satisfied"
+                    : lang === "kn" ? "ದೃಢೀಕರಣ ಅಗತ್ಯ" : "Needs Confirmation"
+                )
+              )
+              .join("")
+          : `<li class="condition-item satisfied"><span>${lang === "kn" ? "ಎಲ್ಲಾ ನಿಯಮಗಳು ತೃಪ್ತಿಕರವಾಗಿವೆ" : "No unmet or unconfirmed conditions."}</span></li>`;
+
+        evalBox.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.85rem;">
+            <div>
+              <span style="font-size:0.85rem; color:var(--text-muted);">Evaluated for <strong>${escapeHtml(member.profile_name)}</strong></span>
+              <div style="margin-top:0.25rem;">
+                <span class="status-badge ${statusCssClass(ev.status)}">${escapeHtml(statusLabel(ev.status))}</span>
+                <strong style="margin-left:0.5rem; color:var(--primary);">${ev.match_score}% Match Score</strong>
+              </div>
+            </div>
+            <a href="/profile" class="btn btn-outline btn-sm">Update Profile</a>
+          </div>
+          <p style="margin:0 0 1rem; font-size:0.93rem;">${escapeHtml(why)}</p>
+          <div class="grid-2">
+            <div>
+              <h4 style="margin:0 0 0.5rem; color:var(--status-eligible-text);">Conditions Satisfied (${ev.satisfied_conditions.length})</h4>
+              <ul class="condition-list">${satisfiedHtml}</ul>
+            </div>
+            <div>
+              <h4 style="margin:0 0 0.5rem; color:var(--status-potential-text);">Not Satisfied or Needing Confirmation (${attentionList.length})</h4>
+              <ul class="condition-list">${attentionHtml}</ul>
+            </div>
+          </div>
+        `;
+      } catch (_) {
+        evalBox.innerHTML = `<p class="form-error">Could not load personalized evaluation.</p>`;
+      }
+    }
+
+    function renderDocChecklist() {
+      const box = document.getElementById("schemeDocChecklist");
+      if (!box) return;
+      const member = getActiveMember();
+      const lang = getLang();
+      const docs = lang === "kn" && scheme.required_documents_kn ? scheme.required_documents_kn : scheme.required_documents;
+      const docMap = getSchemeDocMap(member.id, scheme.id);
+      const checkedCount = scheme.required_documents.filter((d, i) => Boolean(docMap[`doc_${i}`])).length;
+      const total = scheme.required_documents.length;
+      const pct = total ? Math.round((checkedCount / total) * 100) : 0;
+
+      box.innerHTML = `
+        <div class="score-row" style="margin-bottom:0.85rem;">
+          <div class="score-bar-track"><div class="score-bar-fill" style="width:${pct}%;"></div></div>
+          <span class="score-value">${checkedCount}/${total} Ready (${pct}%)</span>
+        </div>
+        <ul class="doc-list">
+          ${docs
+            .map((docLabel, idx) => {
+              const key = `doc_${idx}`;
+              const checked = Boolean(docMap[key]);
+              return `
+                <li class="doc-item">
+                  <label>
+                    <input type="checkbox" data-doc-key="${key}" ${checked ? "checked" : ""} />
+                    <span>${escapeHtml(docLabel)}</span>
+                  </label>
+                  <span class="doc-status-tag ${checked ? "ready" : "missing"}">${checked ? "Available" : "Needed"}</span>
+                </li>
+              `;
+            })
+            .join("")}
+        </ul>
+      `;
+
+      box.querySelectorAll("[data-doc-key]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          setSchemeDocChecked(member.id, scheme.id, cb.getAttribute("data-doc-key"), cb.checked);
+          renderDocChecklist();
+        });
+      });
+    }
+
+    renderFamilyBar("detailsFamilyBar", () => {
+      refreshEvaluation();
+      renderDocChecklist();
+    });
+    attachBookmarkHandlers(document);
+    refreshEvaluation();
+    renderDocChecklist();
+    document.addEventListener("schemesetu:langchange", () => {
+      refreshEvaluation();
+      renderDocChecklist();
+    });
+  }
+
+  /* ===========================================================
+   * SAVED SCHEMES PAGE
+   * =========================================================== */
+  function initSavedPage() {
+    const grid = document.getElementById("savedSchemesGrid");
+    if (!grid) return;
+
+    async function loadSaved() {
+      const bookmarks = getBookmarks();
+      if (!bookmarks.length) {
+        grid.innerHTML = `
+          <div class="empty-state" style="grid-column:1 / -1;">
+            <h3>No saved schemes yet</h3>
+            <p>Explore scheme recommendations and click "Save Scheme" to keep important schemes here for quick access.</p>
+            <a href="/results" class="btn btn-primary">Find Schemes</a>
+          </div>
+        `;
+        return;
+      }
+
+      const member = getActiveMember();
+      try {
+        const res = await fetch("/api/match", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile: member }),
+        });
+        const data = await res.json();
+        const savedResults = (data.results || []).filter((r) => bookmarks.includes(r.scheme_id));
+        if (!savedResults.length) {
+          grid.innerHTML = `<div class="empty-state"><h3>Saved schemes not found</h3></div>`;
+          return;
+        }
+        grid.innerHTML = savedResults.map(renderSchemeCard).join("");
+        attachBookmarkHandlers(grid, loadSaved);
+      } catch (_) {
+        grid.innerHTML = `<div class="notice-banner notice-error">Failed to load saved schemes.</div>`;
+      }
+    }
+
+    renderFamilyBar("savedFamilyBar", loadSaved);
+    document.addEventListener("schemesetu:langchange", loadSaved);
+    loadSaved();
+  }
+
+  /* ===========================================================
+   * CONSOLIDATED DOCUMENT CHECKLIST PAGE
+   * =========================================================== */
+  function initChecklistPage() {
+    const container = document.getElementById("consolidatedChecklistContainer");
+    if (!container) return;
+
+    async function loadChecklist() {
+      const member = getActiveMember();
+      const bookmarks = getBookmarks();
+
+      try {
+        const res = await fetch("/api/schemes");
+        const data = await res.json();
+        let schemes = data.schemes || [];
+        if (bookmarks.length) {
+          schemes = schemes.filter((s) => bookmarks.includes(s.id));
+        } else {
+          // If no bookmarks yet, filter by active member category if set, else show top 4
+          if (member.beneficiary_category) {
+            schemes = schemes.filter((s) => s.beneficiary_category === member.beneficiary_category);
+          } else {
+            schemes = schemes.slice(0, 4);
+          }
+        }
+
+        const lang = getLang();
+        let totalDocs = 0;
+        let readyDocs = 0;
+
+        const cardsHtml = schemes
+          .map((s) => {
+            const docMap = getSchemeDocMap(member.id, s.id);
+            const docs = lang === "kn" && s.required_documents_kn ? s.required_documents_kn : s.required_documents;
+            const sReady = s.required_documents.filter((_, i) => Boolean(docMap[`doc_${i}`])).length;
+            totalDocs += s.required_documents.length;
+            readyDocs += sReady;
+            const sPct = s.required_documents.length ? Math.round((sReady / s.required_documents.length) * 100) : 0;
+
+            return `
+              <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.65rem;">
+                  <div>
+                    <span class="badge ${s.government_level === "Central" ? "badge-central" : "badge-karnataka"}">${escapeHtml(s.government_level)}</span>
+                    <h3 style="margin:0.35rem 0 0;">${escapeHtml(lang === "kn" && s.name_kn ? s.name_kn : s.name)}</h3>
+                  </div>
+                  <a href="/schemes/${encodeURIComponent(s.id)}" class="btn btn-outline btn-sm">Scheme Details</a>
+                </div>
+                <div class="score-row" style="margin-bottom:0.75rem;">
+                  <div class="score-bar-track"><div class="score-bar-fill" style="width:${sPct}%;"></div></div>
+                  <span class="score-value">${sReady}/${s.required_documents.length} (${sPct}%)</span>
+                </div>
+                <ul class="doc-list">
+                  ${docs
+                    .map((docLabel, idx) => {
+                      const key = `doc_${idx}`;
+                      const checked = Boolean(docMap[key]);
+                      return `
+                        <li class="doc-item">
+                          <label>
+                            <input type="checkbox" data-cl-scheme="${escapeHtml(s.id)}" data-cl-doc="${key}" ${checked ? "checked" : ""} />
+                            <span>${escapeHtml(docLabel)}</span>
+                          </label>
+                          <span class="doc-status-tag ${checked ? "ready" : "missing"}">${checked ? "Available" : "Missing"}</span>
+                        </li>
+                      `;
+                    })
+                    .join("")}
+                </ul>
+              </div>
+            `;
+          })
+          .join("");
+
+        const overallPct = totalDocs ? Math.round((readyDocs / totalDocs) * 100) : 0;
+        const summaryBanner = `
+          <div class="notice-banner">
+            <div>
+              <strong>${bookmarks.length ? "Showing your Saved Schemes" : "Showing schemes matching your active category (save schemes to customize this list)"}</strong>
+              <div style="font-size:0.86rem; color:var(--text-muted);">Overall preparation for <strong>${escapeHtml(member.profile_name)}</strong>: ${readyDocs} of ${totalDocs} documents marked available (${overallPct}%).</div>
+            </div>
+            <a href="/results" class="btn btn-secondary btn-sm">Browse Schemes</a>
+          </div>
+        `;
+
+        container.innerHTML = summaryBanner + `<div class="grid-2">${cardsHtml}</div>`;
+        container.querySelectorAll("[data-cl-scheme]").forEach((cb) => {
+          cb.addEventListener("change", () => {
+            setSchemeDocChecked(
+              member.id,
+              cb.getAttribute("data-cl-scheme"),
+              cb.getAttribute("data-cl-doc"),
+              cb.checked
+            );
+            loadChecklist();
+          });
+        });
+      } catch (_) {
+        container.innerHTML = `<div class="notice-banner notice-error">Unable to load document checklist.</div>`;
+      }
+    }
+
+    renderFamilyBar("checklistFamilyBar", loadChecklist);
+    document.addEventListener("schemesetu:langchange", loadChecklist);
+    loadChecklist();
+  }
+
+  function attachBookmarkHandlers(rootEl, afterToggle) {
+    rootEl.querySelectorAll("[data-bookmark-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        toggleBookmark(btn.getAttribute("data-bookmark-id"));
+        if (afterToggle) afterToggle();
+      });
+    });
+  }
+
+  /* ===========================================================
+   * GLOBAL INIT
+   * =========================================================== */
+  document.addEventListener("DOMContentLoaded", () => {
+    applyLanguage();
+    updateActiveMemberBadge();
+    syncBookmarkButtons();
+    attachBookmarkHandlers(document);
+
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setLang(btn.getAttribute("data-lang")));
+    });
+
+    const navToggle = document.getElementById("navToggle");
+    const mainNav = document.getElementById("mainNav");
+    if (navToggle && mainNav) {
+      navToggle.addEventListener("click", () => {
+        mainNav.classList.toggle("open");
+      });
+    }
+
+    initProfilePage();
+    initResultsPage();
+    initSchemeDetailsPage();
+    initSavedPage();
+    initChecklistPage();
+  });
+})();
