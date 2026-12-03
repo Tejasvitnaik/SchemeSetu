@@ -103,6 +103,30 @@
     checklists: {},
   };
 
+  const pendingBookmarkOps = new Set();
+
+  function showTransientNotice(message, isError = false) {
+    let box = document.getElementById("globalToastNotice");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "globalToastNotice";
+      box.style.position = "fixed";
+      box.style.right = "1rem";
+      box.style.bottom = "1rem";
+      box.style.zIndex = "9999";
+      box.style.maxWidth = "380px";
+      box.style.boxShadow = "0 10px 25px rgba(0, 0, 0, 0.14)";
+      document.body.appendChild(box);
+    }
+    box.className = `notice-banner ${isError ? "notice-error" : ""}`;
+    box.textContent = message;
+    box.classList.remove("hidden");
+    window.clearTimeout(box._hideTimer);
+    box._hideTimer = window.setTimeout(() => {
+      box.classList.add("hidden");
+    }, 4000);
+  }
+
   function isCloudAuthed() {
     return Boolean(window.SCHEMESETU_AUTH && window.SCHEMESETU_AUTH.authenticated);
   }
@@ -170,22 +194,16 @@
       return;
     }
     try {
-      const [profRes, savedRes, clRes] = await Promise.all([
-        fetch("/api/family-profiles"),
-        fetch("/api/saved-schemes"),
-        fetch("/api/checklists"),
-      ]);
-      if (profRes.ok) {
-        const pData = await profRes.json();
-        cloudState.profiles = pData.profiles || [];
+      const stateRes = await fetch("/api/user-state");
+      if (stateRes.status === 401) {
+        window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+        return;
       }
-      if (savedRes.ok) {
-        const sData = await savedRes.json();
-        cloudState.bookmarks = sData.scheme_ids || [];
-      }
-      if (clRes.ok) {
-        const cData = await clRes.json();
-        cloudState.checklists = cData.checklists || {};
+      if (stateRes.ok) {
+        const data = await stateRes.json();
+        cloudState.profiles = data.profiles || [];
+        cloudState.bookmarks = data.scheme_ids || [];
+        cloudState.checklists = data.checklists || {};
       }
       const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_ID);
       if (savedActive && cloudState.profiles.some((p) => p.id === savedActive)) {
@@ -297,31 +315,57 @@
   }
 
   async function toggleBookmark(schemeId) {
-    if (isCloudAuthed()) {
-      const res = await fetch("/api/saved-schemes/toggle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scheme_id: schemeId }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        cloudState.bookmarks = data.scheme_ids || [];
+    if (!schemeId || pendingBookmarkOps.has(schemeId)) {
+      return isBookmarked(schemeId);
+    }
+    pendingBookmarkOps.add(schemeId);
+    const matchingBtns = Array.from(document.querySelectorAll("[data-bookmark-id]")).filter(
+      (b) => b.getAttribute("data-bookmark-id") === schemeId
+    );
+    matchingBtns.forEach((b) => {
+      b.disabled = true;
+    });
+
+    try {
+      if (isCloudAuthed()) {
+        const res = await fetch("/api/saved-schemes/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scheme_id: schemeId }),
+        });
+        if (res.status === 401) {
+          window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+          return isBookmarked(schemeId);
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showTransientNotice(data.error || "Unable to save scheme right now. Please try again.", true);
+          return isBookmarked(schemeId);
+        }
+        cloudState.bookmarks = Array.isArray(data.scheme_ids) ? data.scheme_ids : [];
         syncBookmarkButtons();
         return Boolean(data.saved);
       }
-      return isBookmarked(schemeId);
-    }
 
-    const list = getBookmarks();
-    const idx = list.indexOf(schemeId);
-    if (idx >= 0) {
-      list.splice(idx, 1);
-    } else {
-      list.push(schemeId);
+      const list = getBookmarks();
+      const idx = list.indexOf(schemeId);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      } else {
+        list.push(schemeId);
+      }
+      localStorage.setItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify(list));
+      syncBookmarkButtons();
+      return idx < 0;
+    } catch (_) {
+      showTransientNotice("Network error while saving scheme. Please try again.", true);
+      return isBookmarked(schemeId);
+    } finally {
+      pendingBookmarkOps.delete(schemeId);
+      matchingBtns.forEach((b) => {
+        b.disabled = false;
+      });
     }
-    localStorage.setItem(STORAGE_KEYS.BOOKMARKS, JSON.stringify(list));
-    syncBookmarkButtons();
-    return idx < 0;
   }
 
   function syncBookmarkButtons() {
@@ -551,6 +595,8 @@
 
   function attachBookmarkHandlers(rootEl, afterToggle) {
     rootEl.querySelectorAll("[data-bookmark-id]").forEach((btn) => {
+      if (btn.dataset.bookmarkBound === "1") return;
+      btn.dataset.bookmarkBound = "1";
       btn.addEventListener("click", async () => {
         if (window.SCHEMESETU_AUTH && window.SCHEMESETU_AUTH.supabaseEnabled && !isCloudAuthed()) {
           window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
@@ -568,6 +614,18 @@
   function initAuthPage() {
     const root = document.getElementById("authPageRoot");
     if (!root) return;
+
+    function clearAutofilledAuthInputs() {
+      ["login_email", "login_password", "reg_email", "reg_password"].forEach((id) => {
+        const input = document.getElementById(id);
+        if (input && document.activeElement !== input) {
+          input.value = "";
+        }
+      });
+    }
+    clearAutofilledAuthInputs();
+    window.setTimeout(clearAutofilledAuthInputs, 80);
+    window.addEventListener("pageshow", clearAutofilledAuthInputs);
 
     const loginForm = document.getElementById("loginForm");
     const registerForm = document.getElementById("registerForm");
@@ -1429,7 +1487,6 @@
       refreshEvaluation();
       renderDocChecklist();
     });
-    attachBookmarkHandlers(document);
     refreshEvaluation();
     renderDocChecklist();
     document.addEventListener("schemesetu:langchange", () => {
@@ -1446,6 +1503,22 @@
     if (!grid) return;
 
     async function loadSaved() {
+      if (isCloudAuthed()) {
+        try {
+          const savedRes = await fetch("/api/saved-schemes");
+          if (savedRes.status === 401) {
+            window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+            return;
+          }
+          if (savedRes.ok) {
+            const savedData = await savedRes.json();
+            cloudState.bookmarks = Array.isArray(savedData.scheme_ids) ? savedData.scheme_ids : [];
+          }
+        } catch (_) {
+          // Use already-hydrated bookmarks if transient error
+        }
+      }
+
       const bookmarks = getBookmarks();
       if (!bookmarks.length) {
         grid.innerHTML = `
@@ -1460,15 +1533,33 @@
 
       const member = getActiveMember();
       try {
+        let savedResults = [];
         const res = await fetch("/api/match", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ profile: member }),
         });
-        const data = await res.json();
-        const savedResults = (data.results || []).filter((r) => bookmarks.includes(r.scheme_id));
+        if (res.ok) {
+          const data = await res.json();
+          savedResults = (data.results || []).filter((r) => bookmarks.includes(r.scheme_id));
+        } else {
+          const fallbackRes = await fetch("/api/schemes");
+          if (fallbackRes.ok) {
+            const fallbackData = await fallbackRes.json();
+            savedResults = (fallbackData.schemes || [])
+              .filter((s) => bookmarks.includes(s.id))
+              .map((s) => ({
+                scheme_id: s.id,
+                scheme: s,
+                status: "Insufficient Information",
+                match_score: 0,
+                why_recommended: "Open Scheme Details to evaluate against your profile.",
+                score_breakdown: { mandatory_satisfied: 0, mandatory_total: 0 },
+              }));
+          }
+        }
         if (!savedResults.length) {
-          grid.innerHTML = `<div class="empty-state"><h3>Saved schemes not found</h3></div>`;
+          grid.innerHTML = `<div class="empty-state" style="grid-column:1 / -1;"><h3>Saved schemes not found</h3></div>`;
           return;
         }
         grid.innerHTML = savedResults.map(renderSchemeCard).join("");
@@ -1480,6 +1571,7 @@
 
     renderFamilyBar("savedFamilyBar", loadSaved);
     document.addEventListener("schemesetu:langchange", loadSaved);
+    window.addEventListener("pageshow", loadSaved);
     loadSaved();
   }
 

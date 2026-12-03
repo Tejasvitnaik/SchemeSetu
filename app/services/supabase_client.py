@@ -51,13 +51,16 @@ def refresh_auth_session(refresh_token: str) -> dict[str, Any] | None:
         client = create_anon_client()
         response = client.auth.refresh_session(refresh_token)
         if response and response.session and response.user:
+            meta = response.user.user_metadata or {}
+            email = response.user.email or ""
             return {
                 "access_token": response.session.access_token,
                 "refresh_token": response.session.refresh_token,
                 "user": {
                     "id": response.user.id,
                     "email": response.user.email,
-                    "user_metadata": response.user.user_metadata or {},
+                    "profile_name": meta.get("profile_name")
+                    or (email.split("@")[0] if email else "Self"),
                 },
             }
     except Exception:

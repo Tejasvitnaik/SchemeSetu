@@ -50,7 +50,7 @@
     <div class="notice-banner hidden" id="authSuccessBox"></div>
 
     <!-- SIGN IN FORM -->
-    <form id="loginForm" class="{% if initial_mode != 'login' %}hidden{% endif %}" novalidate>
+    <form id="loginForm" class="{% if initial_mode != 'login' %}hidden{% endif %}" autocomplete="off" novalidate>
       <h2 style="margin-top:0; font-size:1.25rem;" data-i18n="auth_signin_heading">Sign In to Your Account</h2>
       <p style="margin:0 0 1rem; font-size:0.9rem; color:var(--text-muted);" data-i18n="auth_signin_sub">
         Existing users can log in directly using their registered email and password.
@@ -59,11 +59,11 @@
       <div class="form-grid">
         <div class="form-group full-width">
           <label for="login_email">Email Address *</label>
-          <input type="email" id="login_email" placeholder="citizen@example.com" required autocomplete="email" />
+          <input type="email" id="login_email" name="login_email_field" placeholder="citizen@example.com" required autocomplete="off" readonly onfocus="this.removeAttribute('readonly')" onpointerdown="this.removeAttribute('readonly')" />
         </div>
         <div class="form-group full-width">
           <label for="login_password">Password *</label>
-          <input type="password" id="login_password" placeholder="Enter your password" required autocomplete="current-password" />
+          <input type="password" id="login_password" name="login_password_field" placeholder="Enter your password" required autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" onpointerdown="this.removeAttribute('readonly')" />
         </div>
       </div>
 
@@ -74,7 +74,7 @@
     </form>
 
     <!-- FULL REGISTRATION FORM -->
-    <form id="registerForm" class="{% if initial_mode != 'register' %}hidden{% endif %}" novalidate>
+    <form id="registerForm" class="{% if initial_mode != 'register' %}hidden{% endif %}" autocomplete="off" novalidate>
       <h2 style="margin-top:0; font-size:1.25rem;" data-i18n="auth_register_heading">Create Citizen Account &amp; Profile</h2>
       <p style="margin:0 0 1rem; font-size:0.9rem; color:var(--text-muted);" data-i18n="auth_register_sub">
         Complete your account and citizen details once to store your profile in Supabase and discover matching schemes immediately.
@@ -100,12 +100,12 @@
         <div class="form-grid">
           <div class="form-group">
             <label for="reg_email">Email Address *</label>
-            <input type="email" id="reg_email" placeholder="citizen@example.com" required autocomplete="email" />
+            <input type="email" id="reg_email" name="reg_email_field" placeholder="citizen@example.com" required autocomplete="off" readonly onfocus="this.removeAttribute('readonly')" onpointerdown="this.removeAttribute('readonly')" />
             <span class="form-error" id="err-reg_email"></span>
           </div>
           <div class="form-group">
             <label for="reg_password">Create Password (min 6 chars) *</label>
-            <input type="password" id="reg_password" placeholder="Minimum 6 characters" required autocomplete="new-password" />
+            <input type="password" id="reg_password" name="reg_password_field" placeholder="Minimum 6 characters" required autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" onpointerdown="this.removeAttribute('readonly')" />
             <span class="form-error" id="err-reg_password"></span>
           </div>
 

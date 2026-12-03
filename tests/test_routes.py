@@ -232,3 +232,60 @@ def test_auth_gateway_and_protected_routes(auth_client):
     logout_res = auth_client.get("/logout")
     assert logout_res.status_code == 302
     assert auth_client.get("/api/family-profiles").status_code == 401
+
+
+def test_auth_forms_disable_email_autofill(auth_client):
+    login_html = auth_client.get("/login").get_data(as_text=True)
+    assert 'id="login_email"' in login_html
+    assert 'id="reg_email"' in login_html
+    assert 'autocomplete="email"' not in login_html
+    assert 'autocomplete="off"' in login_html
+    assert 'readonly' in login_html
+
+
+def test_user_state_and_saved_scheme_roundtrip(auth_client):
+    assert auth_client.get("/api/user-state").status_code == 401
+
+    with auth_client.session_transaction() as sess:
+        sess["sb_access_token"] = "fake-jwt"
+        sess["sb_refresh_token"] = "fake-refresh"
+        sess["sb_user"] = {"id": "user-123", "email": "ramesh@example.com", "profile_name": "Ramesh Gowda"}
+
+    state_before = auth_client.get("/api/user-state")
+    assert state_before.status_code == 200
+    data_before = state_before.get_json()
+    assert len(data_before["profiles"]) == 1
+    assert data_before["scheme_ids"] == ["pm-kisan"]
+
+    save_res = auth_client.post("/api/saved-schemes/toggle", json={"scheme_id": "ka-vidyasiri"})
+    assert save_res.status_code == 200
+    assert save_res.get_json()["saved"] is True
+    assert "ka-vidyasiri" in save_res.get_json()["scheme_ids"]
+
+    state_after = auth_client.get("/api/user-state").get_json()
+    assert "ka-vidyasiri" in state_after["scheme_ids"]
+
+    saved_list = auth_client.get("/api/saved-schemes").get_json()
+    assert "ka-vidyasiri" in saved_list["scheme_ids"]
+
+    unsave_res = auth_client.post("/api/saved-schemes/toggle", json={"scheme_id": "ka-vidyasiri"})
+    assert unsave_res.status_code == 200
+    assert unsave_res.get_json()["saved"] is False
+    assert "ka-vidyasiri" not in unsave_res.get_json()["scheme_ids"]
+
+
+def test_expired_jwt_without_refresh_returns_401():
+    class _ExpiredStub(_StubUserDataService):
+        def list_saved_schemes(self, access_token, user_id):
+            raise RuntimeError("JWT expired")
+
+    app = create_app(user_data_service=_ExpiredStub(), supabase_enabled=True)
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        with c.session_transaction() as sess:
+            sess["sb_access_token"] = "expired-jwt"
+            sess["sb_refresh_token"] = ""
+            sess["sb_user"] = {"id": "user-123", "email": "u@example.com", "profile_name": "U"}
+        resp = c.get("/api/saved-schemes")
+        assert resp.status_code == 401
+        assert resp.get_json()["auth_required"] is True

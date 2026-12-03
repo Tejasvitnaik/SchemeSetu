@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from functools import wraps
+import threading
+import time
 from typing import Any
 from urllib.parse import quote
 
@@ -50,6 +52,38 @@ def _current_auth() -> tuple[str | None, dict[str, Any] | None]:
     return session.get("sb_access_token"), session.get("sb_user")
 
 
+_REFRESH_LOCK = threading.Lock()
+_RECENT_REFRESHES: dict[str, tuple[float, dict[str, Any]]] = {}
+_REFRESH_CACHE_TTL_SECONDS = 30.0
+
+
+def _refresh_session_deduped(refresh_token: str) -> dict[str, Any] | None:
+    """Refresh a Supabase session once across concurrent requests using the same token."""
+    if not refresh_token:
+        return None
+    now = time.monotonic()
+    with _REFRESH_LOCK:
+        stale_keys = [
+            key
+            for key, (expires_at, _) in _RECENT_REFRESHES.items()
+            if expires_at <= now
+        ]
+        for key in stale_keys:
+            _RECENT_REFRESHES.pop(key, None)
+
+        cached = _RECENT_REFRESHES.get(refresh_token)
+        if cached:
+            return cached[1]
+
+        refreshed = refresh_auth_session(refresh_token)
+        if refreshed:
+            _RECENT_REFRESHES[refresh_token] = (
+                now + _REFRESH_CACHE_TTL_SECONDS,
+                refreshed,
+            )
+        return refreshed
+
+
 def _run_with_token_refresh(fn):
     """Execute a Supabase operation, refreshing the JWT once if expired."""
     token, user = _current_auth()
@@ -59,8 +93,8 @@ def _run_with_token_refresh(fn):
         return fn(token, user["id"])
     except Exception as exc:
         msg = str(exc).lower()
-        if "jwt" in msg or "expired" in msg or "401" in msg:
-            refreshed = refresh_auth_session(session.get("sb_refresh_token", ""))
+        if "jwt" in msg or "expired" in msg or "401" in msg or "invalid token" in msg:
+            refreshed = _refresh_session_deduped(session.get("sb_refresh_token", ""))
             if refreshed:
                 _store_session(
                     refreshed["access_token"],
@@ -68,6 +102,8 @@ def _run_with_token_refresh(fn):
                     refreshed["user"],
                 )
                 return fn(refreshed["access_token"], refreshed["user"]["id"])
+            session.clear()
+            raise PermissionError("Session expired. Please sign in again.") from exc
         raise
 
 
@@ -95,8 +131,11 @@ def login_required_api(view_fn):
             return jsonify({"error": "Supabase authentication is not enabled."}), 503
         token, user = _current_auth()
         if not token or not user:
-            return jsonify({"error": "Please sign in to access your saved data."}), 401
-        return view_fn(*args, **kwargs)
+            return jsonify({"error": "Please sign in to access your saved data.", "auth_required": True}), 401
+        try:
+            return view_fn(*args, **kwargs)
+        except PermissionError as exc:
+            return jsonify({"error": str(exc), "auth_required": True}), 401
 
     return wrapped
 
@@ -407,6 +446,20 @@ def about_page():
 # ===================================================================
 # USER DATA APIS (SUPABASE POSTGRES + RLS)
 # ===================================================================
+
+@bp.route("/api/user-state", methods=["GET"])
+@login_required_api
+def api_get_user_state():
+    def _load(tok: str, uid: str) -> dict[str, Any]:
+        ud = _user_data()
+        return {
+            "profiles": ud.list_family_profiles(tok, uid),
+            "scheme_ids": ud.list_saved_schemes(tok, uid),
+            "checklists": ud.get_checklist_map(tok, uid),
+        }
+
+    return jsonify(_run_with_token_refresh(_load))
+
 
 @bp.route("/api/family-profiles", methods=["GET"])
 @login_required_api
