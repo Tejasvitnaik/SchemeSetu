@@ -1,13 +1,15 @@
 /**
  * SchemeSetu Frontend Controller
- * Handles bilingual EN/KN toggle, localStorage family profiles, bookmarks,
- * document checklists, and Flask API integration.
+ * Handles bilingual EN/KN toggle, Supabase-backed Auth & cloud persistence
+ * (with localStorage fallback when running in offline JSON mode), family profiles,
+ * bookmarks, document checklists, and Flask API integration.
  */
 (function () {
   "use strict";
 
   const STORAGE_KEYS = {
     LANG: "schemesetu_lang",
+    ACTIVE_ID: "schemesetu_active_profile_id",
     FAMILY: "schemesetu_family_profiles",
     BOOKMARKS: "schemesetu_bookmarks",
     CHECKLISTS: "schemesetu_checklists",
@@ -93,6 +95,18 @@
     },
   };
 
+  const cloudState = {
+    hydrated: false,
+    profiles: [],
+    activeId: null,
+    bookmarks: [],
+    checklists: {},
+  };
+
+  function isCloudAuthed() {
+    return Boolean(window.SCHEMESETU_AUTH && window.SCHEMESETU_AUTH.authenticated);
+  }
+
   function safeParseJSON(raw, fallback) {
     try {
       return raw ? JSON.parse(raw) : fallback;
@@ -147,7 +161,48 @@
     });
   }
 
-  function defaultFamilyState() {
+  /* ===========================================================
+   * STATE ABSTRACTION (SUPABASE CLOUD vs LOCAL FALLBACK)
+   * =========================================================== */
+  async function hydrateCloudState() {
+    if (!isCloudAuthed()) {
+      cloudState.hydrated = true;
+      return;
+    }
+    try {
+      const [profRes, savedRes, clRes] = await Promise.all([
+        fetch("/api/family-profiles"),
+        fetch("/api/saved-schemes"),
+        fetch("/api/checklists"),
+      ]);
+      if (profRes.ok) {
+        const pData = await profRes.json();
+        cloudState.profiles = pData.profiles || [];
+      }
+      if (savedRes.ok) {
+        const sData = await savedRes.json();
+        cloudState.bookmarks = sData.scheme_ids || [];
+      }
+      if (clRes.ok) {
+        const cData = await clRes.json();
+        cloudState.checklists = cData.checklists || {};
+      }
+      const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_ID);
+      if (savedActive && cloudState.profiles.some((p) => p.id === savedActive)) {
+        cloudState.activeId = savedActive;
+      } else if (cloudState.profiles.length > 0) {
+        cloudState.activeId = cloudState.profiles[0].id;
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_ID, cloudState.activeId);
+      }
+    } catch (_) {
+      // Retain empty fallback gracefully
+    }
+    cloudState.hydrated = true;
+    updateActiveMemberBadge();
+    syncBookmarkButtons();
+  }
+
+  function defaultLocalFamilyState() {
     const defaultId = "member-self";
     return {
       activeId: defaultId,
@@ -164,9 +219,31 @@
   }
 
   function getFamilyState() {
+    if (isCloudAuthed()) {
+      const members = {};
+      cloudState.profiles.forEach((p) => {
+        members[p.id] = p;
+      });
+      if (!Object.keys(members).length) {
+        const fallback = {
+          id: null,
+          profile_name: (window.SCHEMESETU_AUTH.user && window.SCHEMESETU_AUTH.user.profile_name) || "Self (Primary)",
+          relation: "Self",
+          beneficiary_category: null,
+          state: "Karnataka",
+        };
+        return { activeId: null, members: {}, emptyFallback: fallback };
+      }
+      const activeId =
+        cloudState.activeId && members[cloudState.activeId]
+          ? cloudState.activeId
+          : cloudState.profiles[0].id;
+      return { activeId, members };
+    }
+
     const state = safeParseJSON(localStorage.getItem(STORAGE_KEYS.FAMILY), null);
     if (!state || !state.members || !Object.keys(state.members).length) {
-      const initial = defaultFamilyState();
+      const initial = defaultLocalFamilyState();
       localStorage.setItem(STORAGE_KEYS.FAMILY, JSON.stringify(initial));
       return initial;
     }
@@ -176,22 +253,30 @@
     return state;
   }
 
-  function saveFamilyState(state) {
+  function saveLocalFamilyState(state) {
     localStorage.setItem(STORAGE_KEYS.FAMILY, JSON.stringify(state));
     updateActiveMemberBadge();
   }
 
   function getActiveMember() {
     const state = getFamilyState();
+    if (state.emptyFallback) return state.emptyFallback;
     return state.members[state.activeId];
   }
 
   function setActiveMember(memberId) {
+    if (isCloudAuthed()) {
+      if (cloudState.profiles.some((p) => p.id === memberId)) {
+        cloudState.activeId = memberId;
+        localStorage.setItem(STORAGE_KEYS.ACTIVE_ID, memberId);
+        updateActiveMemberBadge();
+      }
+      return;
+    }
     const state = getFamilyState();
     if (state.members[memberId]) {
       state.activeId = memberId;
-      saveFamilyState(state);
-      document.dispatchEvent(new CustomEvent("schemesetu:memberchange", { detail: { memberId } }));
+      saveLocalFamilyState(state);
     }
   }
 
@@ -199,10 +284,11 @@
     const badge = document.getElementById("activeMemberName");
     if (!badge) return;
     const member = getActiveMember();
-    badge.textContent = member.profile_name || "Self";
+    badge.textContent = (member && member.profile_name) || "Self";
   }
 
   function getBookmarks() {
+    if (isCloudAuthed()) return cloudState.bookmarks;
     return safeParseJSON(localStorage.getItem(STORAGE_KEYS.BOOKMARKS), []);
   }
 
@@ -210,7 +296,22 @@
     return getBookmarks().includes(schemeId);
   }
 
-  function toggleBookmark(schemeId) {
+  async function toggleBookmark(schemeId) {
+    if (isCloudAuthed()) {
+      const res = await fetch("/api/saved-schemes/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheme_id: schemeId }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        cloudState.bookmarks = data.scheme_ids || [];
+        syncBookmarkButtons();
+        return Boolean(data.saved);
+      }
+      return isBookmarked(schemeId);
+    }
+
     const list = getBookmarks();
     const idx = list.indexOf(schemeId);
     if (idx >= 0) {
@@ -234,17 +335,34 @@
     });
   }
 
-  function getChecklistStore() {
-    return safeParseJSON(localStorage.getItem(STORAGE_KEYS.CHECKLISTS), {});
-  }
-
   function getSchemeDocMap(memberId, schemeId) {
-    const store = getChecklistStore();
+    if (!memberId) return {};
+    if (isCloudAuthed()) {
+      return (cloudState.checklists[memberId] && cloudState.checklists[memberId][schemeId]) || {};
+    }
+    const store = safeParseJSON(localStorage.getItem(STORAGE_KEYS.CHECKLISTS), {});
     return (store[memberId] && store[memberId][schemeId]) || {};
   }
 
-  function setSchemeDocChecked(memberId, schemeId, docKey, checked) {
-    const store = getChecklistStore();
+  async function setSchemeDocChecked(memberId, schemeId, docKey, checked) {
+    if (isCloudAuthed() && memberId) {
+      if (!cloudState.checklists[memberId]) cloudState.checklists[memberId] = {};
+      if (!cloudState.checklists[memberId][schemeId]) cloudState.checklists[memberId][schemeId] = {};
+      cloudState.checklists[memberId][schemeId][docKey] = Boolean(checked);
+      await fetch("/api/checklists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          family_profile_id: memberId,
+          scheme_id: schemeId,
+          doc_key: docKey,
+          is_available: Boolean(checked),
+        }),
+      });
+      return;
+    }
+
+    const store = safeParseJSON(localStorage.getItem(STORAGE_KEYS.CHECKLISTS), {});
     if (!store[memberId]) store[memberId] = {};
     if (!store[memberId][schemeId]) store[memberId][schemeId] = {};
     store[memberId][schemeId][docKey] = Boolean(checked);
@@ -267,19 +385,31 @@
     return map[status] || status;
   }
 
+  function populateDistrictSelect(selectEl) {
+    if (!selectEl) return;
+    KARNATAKA_DISTRICTS.forEach((d) => {
+      const opt = document.createElement("option");
+      opt.value = d;
+      opt.textContent = d;
+      selectEl.appendChild(opt);
+    });
+  }
+
   function renderFamilyBar(containerId, onSwitchCallback) {
     const container = document.getElementById(containerId);
     if (!container) return;
     const state = getFamilyState();
     const members = Object.values(state.members);
 
-    const tabsHtml = members
-      .map((m) => {
-        const active = m.id === state.activeId ? "active" : "";
-        const cat = m.beneficiary_category ? ` (${m.beneficiary_category})` : "";
-        return `<button type="button" class="family-tab ${active}" data-member-id="${escapeHtml(m.id)}">${escapeHtml(m.profile_name)}${escapeHtml(cat)}</button>`;
-      })
-      .join("");
+    const tabsHtml = members.length
+      ? members
+          .map((m) => {
+            const active = m.id === state.activeId ? "active" : "";
+            const cat = m.beneficiary_category ? ` (${m.beneficiary_category})` : "";
+            return `<button type="button" class="family-tab ${active}" data-member-id="${escapeHtml(m.id)}">${escapeHtml(m.profile_name)}${escapeHtml(cat)}</button>`;
+          })
+          .join("")
+      : `<span style="font-size:0.86rem; color:var(--text-muted);">No saved family profile yet — fill the form below to save.</span>`;
 
     container.innerHTML = `
       <div class="family-tabs">
@@ -302,20 +432,41 @@
 
     const addBtn = document.getElementById(`${containerId}-add`);
     if (addBtn) {
-      addBtn.addEventListener("click", () => {
+      addBtn.addEventListener("click", async () => {
         const name = window.prompt("Enter family member name (e.g., Mother, Son, Spouse):");
         if (!name || !name.trim()) return;
-        const newId = "member-" + Date.now();
-        const fresh = getFamilyState();
-        fresh.members[newId] = {
-          id: newId,
-          profile_name: name.trim(),
-          relation: "Family Member",
-          beneficiary_category: null,
-          state: "Karnataka",
-        };
-        fresh.activeId = newId;
-        saveFamilyState(fresh);
+
+        if (isCloudAuthed()) {
+          const res = await fetch("/api/family-profiles", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              profile: {
+                profile_name: name.trim(),
+                relation: "Family Member",
+                state: "Karnataka",
+              },
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            cloudState.profiles.push(data.profile);
+            setActiveMember(data.profile.id);
+          }
+        } else {
+          const newId = "member-" + Date.now();
+          const fresh = getFamilyState();
+          fresh.members[newId] = {
+            id: newId,
+            profile_name: name.trim(),
+            relation: "Family Member",
+            beneficiary_category: null,
+            state: "Karnataka",
+          };
+          fresh.activeId = newId;
+          saveLocalFamilyState(fresh);
+        }
+
         renderFamilyBar(containerId, onSwitchCallback);
         if (onSwitchCallback) onSwitchCallback();
       });
@@ -323,13 +474,28 @@
 
     const delBtn = document.getElementById(`${containerId}-del`);
     if (delBtn) {
-      delBtn.addEventListener("click", () => {
-        const cur = getFamilyState();
-        const keys = Object.keys(cur.members);
-        if (keys.length <= 1) return;
-        delete cur.members[cur.activeId];
-        cur.activeId = Object.keys(cur.members)[0];
-        saveFamilyState(cur);
+      delBtn.addEventListener("click", async () => {
+        if (isCloudAuthed()) {
+          if (cloudState.profiles.length <= 1 || !cloudState.activeId) return;
+          const delId = cloudState.activeId;
+          const res = await fetch(`/api/family-profiles/${encodeURIComponent(delId)}`, {
+            method: "DELETE",
+          });
+          if (res.ok) {
+            cloudState.profiles = cloudState.profiles.filter((p) => p.id !== delId);
+            cloudState.activeId = cloudState.profiles[0] ? cloudState.profiles[0].id : null;
+            localStorage.setItem(STORAGE_KEYS.ACTIVE_ID, cloudState.activeId || "");
+            updateActiveMemberBadge();
+          }
+        } else {
+          const cur = getFamilyState();
+          const keys = Object.keys(cur.members);
+          if (keys.length <= 1) return;
+          delete cur.members[cur.activeId];
+          cur.activeId = Object.keys(cur.members)[0];
+          saveLocalFamilyState(cur);
+        }
+
         renderFamilyBar(containerId, onSwitchCallback);
         if (onSwitchCallback) onSwitchCallback();
       });
@@ -383,6 +549,286 @@
     `;
   }
 
+  function attachBookmarkHandlers(rootEl, afterToggle) {
+    rootEl.querySelectorAll("[data-bookmark-id]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (window.SCHEMESETU_AUTH && window.SCHEMESETU_AUTH.supabaseEnabled && !isCloudAuthed()) {
+          window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+          return;
+        }
+        await toggleBookmark(btn.getAttribute("data-bookmark-id"));
+        if (afterToggle) afterToggle();
+      });
+    });
+  }
+
+  /* ===========================================================
+   * AUTH PAGE (LOGIN & FULL MULTI-STEP REGISTRATION)
+   * =========================================================== */
+  function initAuthPage() {
+    const root = document.getElementById("authPageRoot");
+    if (!root) return;
+
+    const loginForm = document.getElementById("loginForm");
+    const registerForm = document.getElementById("registerForm");
+    const tabLoginBtn = document.getElementById("tabLoginBtn");
+    const tabRegisterBtn = document.getElementById("tabRegisterBtn");
+    const alertBox = document.getElementById("authAlertBox");
+    const successBox = document.getElementById("authSuccessBox");
+
+    populateDistrictSelect(document.getElementById("reg_district"));
+
+    function setAuthAlerts(errMsg, okMsg) {
+      alertBox.classList.toggle("hidden", !errMsg);
+      alertBox.textContent = errMsg || "";
+      successBox.classList.toggle("hidden", !okMsg);
+      successBox.textContent = okMsg || "";
+    }
+
+    function switchMode(mode) {
+      setAuthAlerts("", "");
+      const isLogin = mode === "login";
+      tabLoginBtn.classList.toggle("active", isLogin);
+      tabRegisterBtn.classList.toggle("active", !isLogin);
+      loginForm.classList.toggle("hidden", !isLogin);
+      registerForm.classList.toggle("hidden", isLogin);
+    }
+
+    tabLoginBtn.addEventListener("click", () => switchMode("login"));
+    tabRegisterBtn.addEventListener("click", () => switchMode("register"));
+    const switchBtn = document.getElementById("switchToRegisterBtn");
+    if (switchBtn) switchBtn.addEventListener("click", () => switchMode("register"));
+
+    // Multi-step Register wizard state
+    let regStep = 1;
+    const totalRegSteps = 3;
+
+    function updateRegConditionalVisibility() {
+      const cat = document.getElementById("reg_beneficiary_category").value;
+      const stateVal = document.getElementById("reg_state").value;
+      const ownsLand = document.getElementById("reg_owns_land").value;
+      const hasDis = document.getElementById("reg_has_disability").value;
+
+      document.getElementById("regDistrictWrap").classList.toggle("hidden", stateVal !== "Karnataka");
+      document.getElementById("regDisabilityPctWrap").classList.toggle("hidden", hasDis !== "yes");
+      document.getElementById("regLandAcresWrap").classList.toggle("hidden", ownsLand !== "true");
+      document.getElementById("regEducationWrap").classList.toggle("hidden", cat === "Senior Citizen");
+
+      document.getElementById("regCondFarmer").classList.toggle("hidden", cat !== "Farmer");
+      document.getElementById("regCondStudent").classList.toggle("hidden", cat !== "Student");
+      document.getElementById("regCondSenior").classList.toggle("hidden", cat !== "Senior Citizen");
+      document.getElementById("regCondGeneral").classList.toggle("hidden", cat !== "General Citizen");
+    }
+
+    ["reg_beneficiary_category", "reg_state", "reg_owns_land", "reg_has_disability"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", updateRegConditionalVisibility);
+    });
+
+    function clearRegErrors() {
+      registerForm.querySelectorAll(".form-error").forEach((el) => (el.textContent = ""));
+      setAuthAlerts("", "");
+    }
+
+    function showRegError(field, msg) {
+      const el = document.getElementById("err-" + field);
+      if (el) el.textContent = msg;
+    }
+
+    function validateRegStep(step) {
+      clearRegErrors();
+      let ok = true;
+      if (step === 1) {
+        const email = document.getElementById("reg_email").value.trim();
+        const pw = document.getElementById("reg_password").value;
+        const name = document.getElementById("reg_profile_name").value.trim();
+        const cat = document.getElementById("reg_beneficiary_category").value;
+        const ageRaw = document.getElementById("reg_age").value.trim();
+        const st = document.getElementById("reg_state").value;
+
+        if (!email || !email.includes("@")) {
+          showRegError("reg_email", "Enter a valid email address.");
+          ok = false;
+        }
+        if (pw.length < 6) {
+          showRegError("reg_password", "Password must be at least 6 characters.");
+          ok = false;
+        }
+        if (!name) {
+          showRegError("reg_profile_name", "Enter your full name.");
+          ok = false;
+        }
+        if (!cat) {
+          showRegError("reg_beneficiary_category", "Select your beneficiary category.");
+          ok = false;
+        }
+        if (ageRaw === "" || Number(ageRaw) < 0 || Number(ageRaw) > 120) {
+          showRegError("reg_age", "Enter a valid age (0–120).");
+          ok = false;
+        }
+        if (!st) {
+          showRegError("reg_state", "Select your state.");
+          ok = false;
+        }
+      }
+      if (step === 2) {
+        const inc = document.getElementById("reg_annual_income").value.trim();
+        if (inc !== "" && Number(inc) < 0) {
+          showRegError("reg_annual_income", "Annual income cannot be negative.");
+          ok = false;
+        }
+        if (document.getElementById("reg_has_disability").value === "yes") {
+          const pct = Number(document.getElementById("reg_disability_percentage").value || -1);
+          if (pct < 1 || pct > 100) {
+            showRegError("reg_disability_percentage", "Enter disability percentage (1–100).");
+            ok = false;
+          }
+        }
+      }
+      return ok;
+    }
+
+    function renderRegStep() {
+      for (let i = 1; i <= totalRegSteps; i++) {
+        document.getElementById(`regStep${i}`).classList.toggle("hidden", i !== regStep);
+        const pill = document.getElementById(`regStepPill${i}`);
+        pill.classList.toggle("active", i === regStep);
+        pill.classList.toggle("completed", i < regStep);
+      }
+      document.getElementById("regPrevBtn").classList.toggle("hidden", regStep === 1);
+      document.getElementById("regNextBtn").classList.toggle("hidden", regStep === totalRegSteps);
+      document.getElementById("regSubmitBtn").classList.toggle("hidden", regStep !== totalRegSteps);
+      updateRegConditionalVisibility();
+    }
+
+    document.getElementById("regNextBtn").addEventListener("click", () => {
+      if (validateRegStep(regStep) && regStep < totalRegSteps) {
+        regStep += 1;
+        renderRegStep();
+      }
+    });
+
+    document.getElementById("regPrevBtn").addEventListener("click", () => {
+      if (regStep > 1) {
+        regStep -= 1;
+        renderRegStep();
+      }
+    });
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setAuthAlerts("", "");
+      const email = document.getElementById("login_email").value.trim();
+      const password = document.getElementById("login_password").value;
+      const nextParam = new URLSearchParams(window.location.search).get("next") || "/";
+      const btn = document.getElementById("loginSubmitBtn");
+      btn.disabled = true;
+
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password, next: nextParam }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setAuthAlerts(data.error || "Sign in failed.", "");
+          btn.disabled = false;
+          return;
+        }
+        window.location.href = data.redirect || "/";
+      } catch (_) {
+        setAuthAlerts("Network error while signing in.", "");
+        btn.disabled = false;
+      }
+    });
+
+    registerForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!validateRegStep(1) || !validateRegStep(2)) return;
+
+      const valOrNull = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return null;
+        const v = el.value.trim();
+        return v === "" ? null : v;
+      };
+      const boolOrNull = (id) => {
+        const v = valOrNull(id);
+        if (v === "true") return true;
+        if (v === "false") return false;
+        return null;
+      };
+      const numOrNull = (id) => {
+        const v = valOrNull(id);
+        return v === null ? null : Number(v);
+      };
+
+      const hasDis = valOrNull("reg_has_disability");
+      const btn = document.getElementById("regSubmitBtn");
+      btn.disabled = true;
+
+      const payload = {
+        email: document.getElementById("reg_email").value.trim(),
+        password: document.getElementById("reg_password").value,
+        profile: {
+          profile_name: valOrNull("reg_profile_name"),
+          relation: "Self",
+          beneficiary_category: valOrNull("reg_beneficiary_category"),
+          age: numOrNull("reg_age"),
+          gender: valOrNull("reg_gender"),
+          state: valOrNull("reg_state"),
+          district: valOrNull("reg_district"),
+          annual_income: numOrNull("reg_annual_income"),
+          occupation: valOrNull("reg_occupation"),
+          education_level: valOrNull("reg_education_level"),
+          social_category: valOrNull("reg_social_category"),
+          disability_percentage: hasDis === "yes" ? numOrNull("reg_disability_percentage") : 0,
+          owns_land: boolOrNull("reg_owns_land"),
+          land_acres: numOrNull("reg_land_acres"),
+          grows_notified_crop: boolOrNull("reg_grows_notified_crop"),
+          is_bpl: boolOrNull("reg_is_bpl"),
+          above_80_percentile: boolOrNull("reg_above_80_percentile"),
+          has_govt_hostel_seat: boolOrNull("reg_has_govt_hostel_seat"),
+          unemployed_months: numOrNull("reg_unemployed_months"),
+          receives_govt_pension: boolOrNull("reg_receives_govt_pension"),
+          uses_cghs_echs: boolOrNull("reg_uses_cghs_echs"),
+          is_ration_card_head: boolOrNull("reg_is_ration_card_head"),
+          is_income_tax_payer: boolOrNull("reg_is_income_tax_payer"),
+          is_govt_employee: boolOrNull("reg_is_govt_employee"),
+        },
+      };
+
+      try {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const msg = data.errors ? Object.values(data.errors).join(" ") : (data.error || "Registration failed.");
+          setAuthAlerts(msg, "");
+          btn.disabled = false;
+          return;
+        }
+        if (data.authenticated) {
+          window.location.href = data.redirect || "/";
+          return;
+        }
+        switchMode("login");
+        setAuthAlerts("", data.message || "Registration successful! Please sign in.");
+        document.getElementById("login_email").value = payload.email;
+      } catch (_) {
+        setAuthAlerts("Network error during registration.", "");
+      }
+      btn.disabled = false;
+    });
+
+    updateRegConditionalVisibility();
+    renderRegStep();
+  }
+
   /* ===========================================================
    * PROFILE WIZARD PAGE
    * =========================================================== */
@@ -393,24 +839,14 @@
     let currentStep = 1;
     const totalSteps = 3;
 
-    // Populate Karnataka districts dropdown
-    const districtSelect = document.getElementById("district");
-    if (districtSelect) {
-      KARNATAKA_DISTRICTS.forEach((d) => {
-        const opt = document.createElement("option");
-        opt.value = d;
-        opt.textContent = d;
-        districtSelect.appendChild(opt);
-      });
-    }
+    populateDistrictSelect(document.getElementById("district"));
 
-    // Read optional ?category= from dashboard card links
     const urlParams = new URLSearchParams(window.location.search);
     const preCategory = urlParams.get("category");
-    if (preCategory) {
+    if (preCategory && !isCloudAuthed()) {
       const state = getFamilyState();
       state.members[state.activeId].beneficiary_category = preCategory;
-      saveFamilyState(state);
+      saveLocalFamilyState(state);
     }
 
     function setFieldVal(id, val) {
@@ -481,38 +917,28 @@
       const hasDisVal = document.getElementById("has_disability").value;
 
       const districtWrap = document.getElementById("districtWrap");
-      if (districtWrap) {
-        districtWrap.classList.toggle("hidden", stateVal !== "Karnataka");
-      }
+      if (districtWrap) districtWrap.classList.toggle("hidden", stateVal !== "Karnataka");
 
       const disPctWrap = document.getElementById("disabilityPercentWrap");
-      if (disPctWrap) {
-        disPctWrap.classList.toggle("hidden", hasDisVal !== "yes");
-      }
+      if (disPctWrap) disPctWrap.classList.toggle("hidden", hasDisVal !== "yes");
 
       const landAcresWrap = document.getElementById("landAcresWrap");
-      if (landAcresWrap) {
-        landAcresWrap.classList.toggle("hidden", ownsLandVal !== "true");
-      }
+      if (landAcresWrap) landAcresWrap.classList.toggle("hidden", ownsLandVal !== "true");
 
-      // Show conditional Step 3 panels based on selected beneficiary category
       document.getElementById("condFarmer").classList.toggle("hidden", category !== "Farmer");
       document.getElementById("condStudent").classList.toggle("hidden", category !== "Student");
       document.getElementById("condSenior").classList.toggle("hidden", category !== "Senior Citizen");
       document.getElementById("condGeneral").classList.toggle("hidden", category !== "General Citizen");
 
-      // Show Education prominently in Step 2 for Students (still optional for others)
       const eduWrap = document.getElementById("educationWrap");
-      if (eduWrap) {
-        eduWrap.classList.toggle("hidden", category === "Senior Citizen");
-      }
+      if (eduWrap) eduWrap.classList.toggle("hidden", category === "Senior Citizen");
     }
 
     function loadMemberIntoForm() {
       const member = getActiveMember();
       setFieldVal("profile_name", member.profile_name);
       setFieldVal("relation", member.relation);
-      setFieldVal("beneficiary_category", member.beneficiary_category);
+      setFieldVal("beneficiary_category", preCategory || member.beneficiary_category);
       setFieldVal("age", member.age);
       setFieldVal("gender", member.gender);
       setFieldVal("state", member.state || "Karnataka");
@@ -623,16 +1049,21 @@
       }
     });
 
-    // Demo preset buttons
     document.querySelectorAll("[data-demo-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const presetKey = btn.getAttribute("data-demo-preset");
         const preset = DEMO_PRESETS[presetKey];
         if (!preset) return;
-        const state = getFamilyState();
-        const activeId = state.activeId;
-        state.members[activeId] = { ...preset, id: activeId };
-        saveFamilyState(state);
+        const active = getActiveMember();
+        const merged = { ...preset, id: active.id };
+        if (isCloudAuthed()) {
+          const idx = cloudState.profiles.findIndex((p) => p.id === active.id);
+          if (idx >= 0) cloudState.profiles[idx] = merged;
+        } else {
+          const state = getFamilyState();
+          state.members[state.activeId] = merged;
+          saveLocalFamilyState(state);
+        }
         renderFamilyBar("profileFamilyBar", () => {
           currentStep = 1;
           loadMemberIntoForm();
@@ -650,6 +1081,34 @@
       const alertBox = document.getElementById("profileFormAlert");
 
       try {
+        if (isCloudAuthed()) {
+          const active = getActiveMember();
+          const url = active && active.id
+            ? `/api/family-profiles/${encodeURIComponent(active.id)}`
+            : "/api/family-profiles";
+          const method = active && active.id ? "PUT" : "POST";
+          const res = await fetch(url, {
+            method,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ profile: payload }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            alertBox.textContent = Object.values(data.errors || { e: data.error }).join(" ");
+            alertBox.classList.remove("hidden");
+            return;
+          }
+          if (method === "POST") {
+            cloudState.profiles.push(data.profile);
+          } else {
+            const idx = cloudState.profiles.findIndex((p) => p.id === data.profile.id);
+            if (idx >= 0) cloudState.profiles[idx] = data.profile;
+          }
+          setActiveMember(data.profile.id);
+          window.location.href = "/results";
+          return;
+        }
+
         const res = await fetch("/api/profile", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -661,16 +1120,12 @@
           alertBox.classList.remove("hidden");
           return;
         }
-
         const state = getFamilyState();
-        state.members[state.activeId] = {
-          ...data.profile,
-          id: state.activeId,
-        };
-        saveFamilyState(state);
+        state.members[state.activeId] = { ...data.profile, id: state.activeId };
+        saveLocalFamilyState(state);
         window.location.href = "/results";
-      } catch (err) {
-        alertBox.textContent = "Unable to validate profile right now. Please try again.";
+      } catch (_) {
+        alertBox.textContent = "Unable to save profile right now. Please try again.";
         alertBox.classList.remove("hidden");
       }
     });
@@ -731,7 +1186,7 @@
         renderCompleteness(data.completeness, member);
         renderStatusStrip(data.status_counts || {});
         renderResultsCards();
-      } catch (err) {
+      } catch (_) {
         grid.innerHTML = `<div class="notice-banner notice-error">Network error while communicating with matching engine.</div>`;
       }
     }
@@ -934,7 +1389,7 @@
       const lang = getLang();
       const docs = lang === "kn" && scheme.required_documents_kn ? scheme.required_documents_kn : scheme.required_documents;
       const docMap = getSchemeDocMap(member.id, scheme.id);
-      const checkedCount = scheme.required_documents.filter((d, i) => Boolean(docMap[`doc_${i}`])).length;
+      const checkedCount = scheme.required_documents.filter((_, i) => Boolean(docMap[`doc_${i}`])).length;
       const total = scheme.required_documents.length;
       const pct = total ? Math.round((checkedCount / total) * 100) : 0;
 
@@ -963,8 +1418,8 @@
       `;
 
       box.querySelectorAll("[data-doc-key]").forEach((cb) => {
-        cb.addEventListener("change", () => {
-          setSchemeDocChecked(member.id, scheme.id, cb.getAttribute("data-doc-key"), cb.checked);
+        cb.addEventListener("change", async () => {
+          await setSchemeDocChecked(member.id, scheme.id, cb.getAttribute("data-doc-key"), cb.checked);
           renderDocChecklist();
         });
       });
@@ -1045,13 +1500,10 @@
         let schemes = data.schemes || [];
         if (bookmarks.length) {
           schemes = schemes.filter((s) => bookmarks.includes(s.id));
+        } else if (member.beneficiary_category) {
+          schemes = schemes.filter((s) => s.beneficiary_category === member.beneficiary_category);
         } else {
-          // If no bookmarks yet, filter by active member category if set, else show top 4
-          if (member.beneficiary_category) {
-            schemes = schemes.filter((s) => s.beneficiary_category === member.beneficiary_category);
-          } else {
-            schemes = schemes.slice(0, 4);
-          }
+          schemes = schemes.slice(0, 4);
         }
 
         const lang = getLang();
@@ -1115,8 +1567,8 @@
 
         container.innerHTML = summaryBanner + `<div class="grid-2">${cardsHtml}</div>`;
         container.querySelectorAll("[data-cl-scheme]").forEach((cb) => {
-          cb.addEventListener("change", () => {
-            setSchemeDocChecked(
+          cb.addEventListener("change", async () => {
+            await setSchemeDocChecked(
               member.id,
               cb.getAttribute("data-cl-scheme"),
               cb.getAttribute("data-cl-doc"),
@@ -1135,23 +1587,11 @@
     loadChecklist();
   }
 
-  function attachBookmarkHandlers(rootEl, afterToggle) {
-    rootEl.querySelectorAll("[data-bookmark-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        toggleBookmark(btn.getAttribute("data-bookmark-id"));
-        if (afterToggle) afterToggle();
-      });
-    });
-  }
-
   /* ===========================================================
    * GLOBAL INIT
    * =========================================================== */
-  document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("DOMContentLoaded", async () => {
     applyLanguage();
-    updateActiveMemberBadge();
-    syncBookmarkButtons();
-    attachBookmarkHandlers(document);
 
     document.querySelectorAll(".lang-btn").forEach((btn) => {
       btn.addEventListener("click", () => setLang(btn.getAttribute("data-lang")));
@@ -1164,6 +1604,12 @@
         mainNav.classList.toggle("open");
       });
     }
+
+    initAuthPage();
+    await hydrateCloudState();
+    updateActiveMemberBadge();
+    syncBookmarkButtons();
+    attachBookmarkHandlers(document);
 
     initProfilePage();
     initResultsPage();

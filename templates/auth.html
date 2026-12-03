@@ -1,0 +1,353 @@
+{% extends "base.html" %}
+{% block title %}SchemeSetu — Sign In or Register{% endblock %}
+
+{% block content %}
+<div class="auth-layout" id="authPageRoot" data-initial-mode="{{ initial_mode }}">
+  <section class="auth-intro card">
+    <span class="hero-kicker" data-i18n="hero_kicker">Central &amp; Karnataka Government Schemes</span>
+    <h1 style="margin:0.25rem 0 0.75rem; font-size:1.85rem; line-height:1.25;" data-i18n="auth_welcome_title">
+      Welcome to SchemeSetu
+    </h1>
+    <p style="color:var(--text-muted); margin:0 0 1.25rem;" data-i18n="auth_welcome_desc">
+      Create an account once with your citizen details, or sign in directly to access your family profiles, personalised scheme matches, saved schemes, and document readiness checklists stored securely in Supabase.
+    </p>
+
+    <div class="stat-grid" style="margin-bottom:1.25rem;">
+      <div class="stat-box">
+        <span class="stat-value">{{ catalog_summary.total_schemes }}</span>
+        <span class="stat-label" data-i18n="stat_total">Verified Schemes</span>
+      </div>
+      <div class="stat-box">
+        <span class="stat-value">{{ catalog_summary.by_government_level.get('Central', 0) }} + {{ catalog_summary.by_government_level.get('Karnataka', 0) }}</span>
+        <span class="stat-label">Central + Karnataka</span>
+      </div>
+    </div>
+
+    <ul class="doc-list">
+      <li class="condition-item satisfied">
+        <span><strong>Rule-Based Transparency:</strong> Evaluates mandatory vs confirmation conditions clearly — missing details are never treated as a match.</span>
+      </li>
+      <li class="condition-item satisfied">
+        <span><strong>Family Benefit Discovery:</strong> Manage separate profiles for parents, students, and spouses under one account.</span>
+      </li>
+      <li class="condition-item satisfied">
+        <span><strong>Official Portals &amp; Checklists:</strong> Track required documents without uploading sensitive IDs.</span>
+      </li>
+    </ul>
+  </section>
+
+  <section class="card auth-panel">
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="auth-tab {% if initial_mode == 'login' %}active{% endif %}" id="tabLoginBtn" data-auth-tab="login" data-i18n="auth_signin_tab">
+        Sign In (Existing User)
+      </button>
+      <button type="button" class="auth-tab {% if initial_mode == 'register' %}active{% endif %}" id="tabRegisterBtn" data-auth-tab="register" data-i18n="auth_register_tab">
+        Register (New User)
+      </button>
+    </div>
+
+    <div class="notice-banner notice-error hidden" id="authAlertBox"></div>
+    <div class="notice-banner hidden" id="authSuccessBox"></div>
+
+    <!-- SIGN IN FORM -->
+    <form id="loginForm" class="{% if initial_mode != 'login' %}hidden{% endif %}" novalidate>
+      <h2 style="margin-top:0; font-size:1.25rem;" data-i18n="auth_signin_heading">Sign In to Your Account</h2>
+      <p style="margin:0 0 1rem; font-size:0.9rem; color:var(--text-muted);" data-i18n="auth_signin_sub">
+        Existing users can log in directly using their registered email and password.
+      </p>
+
+      <div class="form-grid">
+        <div class="form-group full-width">
+          <label for="login_email">Email Address *</label>
+          <input type="email" id="login_email" placeholder="citizen@example.com" required autocomplete="email" />
+        </div>
+        <div class="form-group full-width">
+          <label for="login_password">Password *</label>
+          <input type="password" id="login_password" placeholder="Enter your password" required autocomplete="current-password" />
+        </div>
+      </div>
+
+      <div style="margin-top:1.25rem; display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+        <button type="submit" class="btn btn-primary" id="loginSubmitBtn" data-i18n="auth_signin_btn">Sign In &amp; Open Dashboard</button>
+        <button type="button" class="btn btn-outline btn-sm" id="switchToRegisterBtn">New user? Register here →</button>
+      </div>
+    </form>
+
+    <!-- FULL REGISTRATION FORM -->
+    <form id="registerForm" class="{% if initial_mode != 'register' %}hidden{% endif %}" novalidate>
+      <h2 style="margin-top:0; font-size:1.25rem;" data-i18n="auth_register_heading">Create Citizen Account &amp; Profile</h2>
+      <p style="margin:0 0 1rem; font-size:0.9rem; color:var(--text-muted);" data-i18n="auth_register_sub">
+        Complete your account and citizen details once to store your profile in Supabase and discover matching schemes immediately.
+      </p>
+
+      <div class="wizard-progress">
+        <div class="wizard-step-pill active" id="regStepPill1">
+          <span class="step-num">1</span>
+          <span>Account &amp; Basic</span>
+        </div>
+        <div class="wizard-step-pill" id="regStepPill2">
+          <span class="step-num">2</span>
+          <span>Income &amp; Education</span>
+        </div>
+        <div class="wizard-step-pill" id="regStepPill3">
+          <span class="step-num">3</span>
+          <span>Category Details</span>
+        </div>
+      </div>
+
+      <!-- REGISTER STEP 1 -->
+      <div id="regStep1">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="reg_email">Email Address *</label>
+            <input type="email" id="reg_email" placeholder="citizen@example.com" required autocomplete="email" />
+            <span class="form-error" id="err-reg_email"></span>
+          </div>
+          <div class="form-group">
+            <label for="reg_password">Create Password (min 6 chars) *</label>
+            <input type="password" id="reg_password" placeholder="Minimum 6 characters" required autocomplete="new-password" />
+            <span class="form-error" id="err-reg_password"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_profile_name">Full Name *</label>
+            <input type="text" id="reg_profile_name" placeholder="e.g., Ramesh Gowda" required />
+            <span class="form-error" id="err-reg_profile_name"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_beneficiary_category">Primary Beneficiary Category *</label>
+            <select id="reg_beneficiary_category" required>
+              <option value="">-- Select Category --</option>
+              <option value="Farmer">Farmer</option>
+              <option value="Student">Student</option>
+              <option value="Senior Citizen">Senior Citizen</option>
+              <option value="General Citizen">General Citizen</option>
+            </select>
+            <span class="form-error" id="err-reg_beneficiary_category"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_age">Age (Years) *</label>
+            <input type="number" id="reg_age" min="0" max="120" placeholder="e.g., 42" required />
+            <span class="form-error" id="err-reg_age"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_gender">Gender</label>
+            <select id="reg_gender">
+              <option value="">Prefer not to specify</option>
+              <option value="Female">Female</option>
+              <option value="Male">Male</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_state">State *</label>
+            <select id="reg_state" required>
+              <option value="Karnataka">Karnataka</option>
+              <option value="Other Indian State">Other Indian State / UT</option>
+            </select>
+            <span class="form-error" id="err-reg_state"></span>
+          </div>
+
+          <div class="form-group" id="regDistrictWrap">
+            <label for="reg_district">District (Karnataka)</label>
+            <select id="reg_district">
+              <option value="">-- Select District --</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- REGISTER STEP 2 -->
+      <div id="regStep2" class="hidden">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="reg_annual_income">Annual Family Income (₹)</label>
+            <input type="number" id="reg_annual_income" min="0" step="1000" placeholder="e.g., 120000" />
+            <span class="form-error" id="err-reg_annual_income"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_occupation">Occupation</label>
+            <input type="text" id="reg_occupation" placeholder="e.g., Farmer, Student, Weaver" />
+          </div>
+
+          <div class="form-group" id="regEducationWrap">
+            <label for="reg_education_level">Education Level</label>
+            <select id="reg_education_level">
+              <option value="">Not specified</option>
+              <option value="No Formal Schooling">No Formal Schooling</option>
+              <option value="Class 10 / SSLC">Class 10 / SSLC or below</option>
+              <option value="Class 11-12 / PUC">Class 11-12 / PUC</option>
+              <option value="Diploma / ITI">Diploma / ITI</option>
+              <option value="Undergraduate">Undergraduate</option>
+              <option value="Postgraduate">Postgraduate</option>
+              <option value="Professional/Medical/Engineering">Professional (BE/MBBS/Law/etc.)</option>
+              <option value="PhD / Research">PhD / Research</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_is_bpl">Below Poverty Line (BPL) Card?</label>
+            <select id="reg_is_bpl">
+              <option value="">Not Sure / Unknown</option>
+              <option value="true">Yes (BPL / Antyodaya)</option>
+              <option value="false">No</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_social_category">Social Category (where relevant)</label>
+            <select id="reg_social_category">
+              <option value="">Prefer not to say / Unknown</option>
+              <option value="General">General</option>
+              <option value="OBC / Cat-1 / 2A / 2B / 3A / 3B">OBC / Cat-1 / 2A / 2B / 3A / 3B</option>
+              <option value="SC">Scheduled Caste (SC)</option>
+              <option value="ST">Scheduled Tribe (ST)</option>
+              <option value="Minority">Minority Community</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="reg_has_disability">Certified Disability?</label>
+            <select id="reg_has_disability">
+              <option value="no">No</option>
+              <option value="yes">Yes</option>
+            </select>
+          </div>
+
+          <div class="form-group hidden" id="regDisabilityPctWrap">
+            <label for="reg_disability_percentage">Disability Percentage (%)</label>
+            <input type="number" id="reg_disability_percentage" min="1" max="100" placeholder="e.g., 80" />
+            <span class="form-error" id="err-reg_disability_percentage"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- REGISTER STEP 3 -->
+      <div id="regStep3" class="hidden">
+        <div id="regCondFarmer" class="conditional-box hidden">
+          <h3>Farmer Details</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="reg_owns_land">Do you own cultivable agricultural land?</label>
+              <select id="reg_owns_land">
+                <option value="">Unknown / Not Sure</option>
+                <option value="true">Yes</option>
+                <option value="false">No (Tenant / Landless)</option>
+              </select>
+            </div>
+            <div class="form-group hidden" id="regLandAcresWrap">
+              <label for="reg_land_acres">Land Area (Acres)</label>
+              <input type="number" id="reg_land_acres" min="0" step="0.1" placeholder="e.g., 2.5" />
+            </div>
+            <div class="form-group">
+              <label for="reg_grows_notified_crop">Cultivating notified crops / millets?</label>
+              <select id="reg_grows_notified_crop">
+                <option value="">Not Sure</option>
+                <option value="true">Yes</option>
+                <option value="false">No</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div id="regCondStudent" class="conditional-box hidden">
+          <h3>Student Details</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="reg_above_80_percentile">Scored above 80th percentile in Class 12?</label>
+              <select id="reg_above_80_percentile">
+                <option value="">Not Sure / N/A</option>
+                <option value="true">Yes</option>
+                <option value="false">No</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="reg_has_govt_hostel_seat">Allotted a Government Hostel seat?</label>
+              <select id="reg_has_govt_hostel_seat">
+                <option value="">Not Sure / N/A</option>
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="reg_unemployed_months">Months unemployed post-graduation (if applicable)</label>
+              <input type="number" id="reg_unemployed_months" min="0" max="120" placeholder="Leave blank if studying" />
+            </div>
+          </div>
+        </div>
+
+        <div id="regCondSenior" class="conditional-box hidden">
+          <h3>Senior Citizen Details</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="reg_receives_govt_pension">Already receiving another government/formal pension?</label>
+              <select id="reg_receives_govt_pension">
+                <option value="">Not Sure</option>
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="reg_uses_cghs_echs">Covered under CGHS, ECHS, or Ayushman CAPF?</label>
+              <select id="reg_uses_cghs_echs">
+                <option value="">Not Sure</option>
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div id="regCondGeneral" class="conditional-box hidden">
+          <h3>Household Details</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="reg_is_ration_card_head">Woman Head of Family on Karnataka Ration Card?</label>
+              <select id="reg_is_ration_card_head">
+                <option value="">Not Sure</option>
+                <option value="true">Yes</option>
+                <option value="false">No</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="conditional-box" style="margin-top:1rem;">
+          <h3>Common Household Confirmations (Optional)</h3>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="reg_is_income_tax_payer">Income Tax Payer / GST Filer in Household?</label>
+              <select id="reg_is_income_tax_payer">
+                <option value="">Not Sure</option>
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="reg_is_govt_employee">Regular Government Employee?</label>
+              <select id="reg_is_govt_employee">
+                <option value="">Not Sure</option>
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wizard-footer">
+        <button type="button" class="btn btn-outline hidden" id="regPrevBtn">Previous</button>
+        <div style="margin-left:auto; display:flex; gap:0.65rem;">
+          <button type="button" class="btn btn-primary" id="regNextBtn">Next Step</button>
+          <button type="submit" class="btn btn-primary hidden" id="regSubmitBtn">Create Account &amp; Discover Schemes</button>
+        </div>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

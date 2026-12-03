@@ -14,10 +14,23 @@
     <div class="container utility-bar-inner">
       <span data-i18n="utility_notice">Informational guidance only • Verify final rules on official government portals</span>
       <div class="utility-actions">
+        {% if current_user %}
+        <span class="member-pill" title="{{ current_user.email }}">
+          <span>{{ current_user.email }}</span>
+        </span>
+        <span class="member-pill">
+          <span data-i18n="active_member_prefix">Profile:</span>
+          <strong id="activeMemberName">{{ current_user.profile_name or 'Self' }}</strong>
+        </span>
+        <a href="{{ url_for('main.logout_page') }}" class="utility-link" data-i18n="nav_logout">Sign Out</a>
+        {% elif supabase_enabled %}
+        <a href="{{ url_for('main.login_page') }}" class="utility-link" data-i18n="nav_login">Sign In / Register</a>
+        {% else %}
         <span class="member-pill">
           <span data-i18n="active_member_prefix">Profile:</span>
           <strong id="activeMemberName">Self</strong>
         </span>
+        {% endif %}
         <div class="lang-toggle" role="group" aria-label="Language switch">
           <button type="button" class="lang-btn active" data-lang="en">EN</button>
           <button type="button" class="lang-btn" data-lang="kn">ಕನ್ನಡ</button>
@@ -28,7 +41,7 @@
 
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="{{ url_for('main.dashboard') }}">
+      <a class="brand" href="{{ url_for('main.dashboard') if current_user or not supabase_enabled else url_for('main.login_page') }}">
         <span class="brand-emblem">SS</span>
         <span class="brand-text">
           <strong>SchemeSetu</strong>
@@ -39,12 +52,18 @@
       <button type="button" class="nav-toggle" id="navToggle" data-i18n="menu_btn">Menu</button>
 
       <nav class="main-nav" id="mainNav" aria-label="Primary Navigation">
+        {% if current_user or not supabase_enabled %}
         <a href="{{ url_for('main.dashboard') }}" class="{% if active_nav == 'dashboard' %}active{% endif %}" data-i18n="nav_dashboard">Dashboard</a>
         <a href="{{ url_for('main.profile_page') }}" class="{% if active_nav == 'profile' %}active{% endif %}" data-i18n="nav_profile">My Profile</a>
         <a href="{{ url_for('main.results_page') }}" class="{% if active_nav == 'results' %}active{% endif %}" data-i18n="nav_results">Find Schemes</a>
         <a href="{{ url_for('main.saved_page') }}" class="{% if active_nav == 'saved' %}active{% endif %}" data-i18n="nav_saved">Saved Schemes</a>
         <a href="{{ url_for('main.checklist_page') }}" class="{% if active_nav == 'checklist' %}active{% endif %}" data-i18n="nav_checklist">Document Checklist</a>
         <a href="{{ url_for('main.about_page') }}" class="{% if active_nav == 'about' %}active{% endif %}" data-i18n="nav_about">About</a>
+        {% else %}
+        <a href="{{ url_for('main.login_page') }}" class="{% if active_nav == 'login' %}active{% endif %}" data-i18n="auth_signin_tab">Sign In</a>
+        <a href="{{ url_for('main.register_page') }}" class="{% if active_nav == 'register' %}active{% endif %}" data-i18n="auth_register_tab">Register</a>
+        <a href="{{ url_for('main.about_page') }}" class="{% if active_nav == 'about' %}active{% endif %}" data-i18n="nav_about">About</a>
+        {% endif %}
       </nav>
     </div>
   </header>
@@ -61,11 +80,18 @@
         SchemeSetu is an informational discovery platform and does not guarantee government approval or sanction. Always confirm latest rules on official portals.
       </p>
       <p style="margin:0;" data-i18n="footer_privacy">
-        Browser localStorage is used for demo profiles, bookmarks, and document checklists — no sensitive documents are uploaded.
+        Citizen profiles, bookmarks, and checklists are protected per account with Supabase Auth and Row-Level Security — no sensitive document files are uploaded.
       </p>
     </div>
   </footer>
 
+  <script>
+    window.SCHEMESETU_AUTH = {
+      supabaseEnabled: {{ 'true' if supabase_enabled else 'false' }},
+      authenticated: {{ 'true' if current_user else 'false' }},
+      user: {{ (current_user or None) | tojson }}
+    };
+  </script>
   <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
   <script src="{{ url_for('static', filename='js/main.js') }}"></script>
   {% block scripts %}{% endblock %}
